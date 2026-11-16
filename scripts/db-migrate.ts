@@ -3,6 +3,11 @@ import { join, resolve } from "node:path";
 import { createPool } from "../src/storage/db.js";
 
 const rootDir = resolve(process.argv[2] ?? process.cwd());
+try {
+  process.loadEnvFile();
+} catch {
+  /* 无 .env 时使用进程环境变量 */
+}
 const databaseUrl = process.env["DATABASE_URL"];
 if (databaseUrl === undefined) {
   console.error("db:migrate 需要 DATABASE_URL");

@@ -9,18 +9,16 @@ export interface DbOptions {
 
 /** 只读与调度共用连接池；事务边界由调用方负责（§10.3：不在数据库事务中等待 LLM）。 */
 export function createPool(options: DbOptions): pg.Pool {
-  const pool = new pg.Pool({
+  const statementTimeout = options.statementTimeoutMs ?? 5_000;
+  return new pg.Pool({
     connectionString: options.connectionString,
     max: options.maxConnections ?? 10,
     application_name: options.applicationName ?? "piops-agent",
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,
+    // 在连接建立时由服务端应用，避免在 connect 钩子里再发一条 query（pg 9 将移除该用法）
+    options: "-c statement_timeout=" + statementTimeout,
   });
-  const statementTimeout = options.statementTimeoutMs ?? 5_000;
-  pool.on("connect", (client) => {
-    void client.query("SET statement_timeout = " + statementTimeout);
-  });
-  return pool;
 }
 
 export async function withTransaction<T>(pool: pg.Pool, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {

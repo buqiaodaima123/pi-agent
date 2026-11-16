@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-16T14:03:55.615Z",
+  "generatedAt": "2026-11-16T14:23:52.854Z",
   "node": "v24.19.0",
   "packages": {
     "@earendil-works/pi-agent-core": "1.5.2",
@@ -25,11 +25,11 @@
     "commit": "b4afdddf44e059c67ccf5097e5317d913521b470"
   },
   "workspace": {
-    "head": "62706679038090cc92baef89767931435d593c07",
+    "head": "79773624510e2c9017c3c7cc6a150fe4afda2faa",
     "dirty": true
   },
   "configHashes": {
-    "package.json": "2f33b31f4491f95787572ed903eeddc2b52216d6d93108924e62590c2ac484e4",
+    "package.json": "0cd67aadd1f693a9ac65f7298016dfdc4727385c4921165ffbfd5b14c89fc141",
     "config/services.json": "2b8de24b0cde948f97e9a1c47aff4b0daa5359db67fb040cc4d1186d2840ca90",
     "config/budgets.json": "e9b41538addafcbeb36510dea4e4165a8272ef66d5a1d21dc9ffe6429aea8afb",
     "config/telemetry-mapping.json": "518dec9313c616b9ad995f2319c060b8b66a5581bf8a43f65081f6a3a742982f",

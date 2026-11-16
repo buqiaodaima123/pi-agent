@@ -2,7 +2,7 @@
 
 面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链和部署版本代码，输出有证据的诊断与下一步建议。
 
-> 当前状态：**G0 完成；G2 的领域契约、迁移、队列与 outbox 已实现（单元测试通过，数据库集成测试因无 PostgreSQL 显式跳过）；G1 与真实链路仍受 Docker engine 阻塞。**
+> 当前状态：**G0 完成；G2 的领域契约、迁移、队列与 outbox 已实现，并已在本地 PostgreSQL 16.10 上跑通 5 个集成测试；G1（Demo 演练环境）仍受 Docker engine 阻塞。**
 > 本文只描述已实现并有测试输出的部分，未验证能力一律标注。
 
 ## 已完成
@@ -20,12 +20,15 @@
 | 迁移 | `migrations/001_init.sql`：11 张表、部分唯一索引（每事件至多一个 active run）、fencing 字段 |
 | 队列与恢复 | `claimNextRun`（`FOR UPDATE SKIP LOCKED` + lease + attempt + deadline）、`heartbeat` token 校验、`reapStaleRuns` 幂等回收 |
 | 完成与通知 | `finishRun` 同事务写 diagnosis + completed + final outbox，旧 lease 抛 `LeaseLostError`；outbox 退避 1/5/15/60/180s + jitter |
-| 测试 | `npm test` → **22 passed**；`npm run test:integration` → 5 skipped（无 PostgreSQL，显式跳过） |
+| 本地数据库 | 免安装 PostgreSQL 16.10（`work/pg`，仅监听 127.0.0.1:5432），`npm run pg -- init/start/create-db` 管理 |
+| 迁移验证 | `npm run db:migrate` 在真实库执行 `001_init.sql`，12 张表建立成功 |
+| 集成测试 | `npm run test:integration` → **5 passed**（重复投递只建 1 个 run、attempt 写入、旧 token heartbeat 失败、finish 原子性 + 旧 lease 拒绝、outbox 领取发送、回收幂等） |
+| 测试汇总 | `npm test` → **22 passed** |
 
 ## 未完成 / 未验证（明确标注）
 
 - **Docker engine 未运行**：Demo 未启动，`lab:up/verify/down` 未实现；三种遥测探针未执行。
-- **无 PostgreSQL 实例**：`db:migrate` 与集成测试未在真实库跑过；当前仅静态检查 + 跳过。
+- **数据库仅本地验证**：迁移与集成测试跑在 `work/pg` 的单机实例上，未在容器化/多实例部署下验证。
 - **遥测字段未验证**：`config/telemetry-mapping.json` `verified=false`、字段为 null，工具必须返回 `DATA_NOT_READY`。
 - **live 模型未验证**：`LLM_MODE=mock`，`modelLiveVerified=false`。
 - **飞书未接入**：无长连接、无收发验证。
@@ -41,9 +44,12 @@ npm run lab:prepare       # 校验 Demo 版本并生成隔离 Compose（不需�
 npm run build             # strict TypeScript 编译
 npm test                  # 单元测试（22）
 npm run smoke             # Pi 最小工具循环（faux provider，无网络）
-# 有 PostgreSQL 时：
-# DATABASE_URL=... npm run db:migrate
-# PIOPS_TEST_DATABASE_URL=... npm run test:integration
+
+# 本地 PostgreSQL（免安装二进制，已放在 work/pg）
+npm run pg -- start       # 启动 127.0.0.1:5432
+npm run pg -- create-db   # 首次创建 piops 库
+npm run db:migrate        # 建表
+PIOPS_TEST_DATABASE_URL=postgres://piops:piops@127.0.0.1:5432/piops npm run test:integration
 ```
 
 ## 目录
@@ -57,7 +63,8 @@ src/queue/     领取、lease、heartbeat、回收
 src/notifications/ outbox 领取、退避、标记
 src/tools/     read_service_config（G0 契约示例）
 src/agent/     create-agent（Pi 1.5.2 接法）
-lab/           doctor、prepare、smoke、lock-versions
+lab/           doctor、prepare、smoke、lock-versions、pg（本地数据库管理）
+scripts/       db-migrate
 tests/         unit（22）、integration（需 PG）
 ```
 

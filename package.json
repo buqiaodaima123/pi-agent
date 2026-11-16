@@ -11,12 +11,13 @@
     "doctor": "node --import tsx lab/doctor.ts",
     "start": "node dist/src/main.js",
     "dev": "node --import tsx src/main.ts",
-    "test": "vitest run",
+    "test": "vitest run tests/unit",
     "smoke": "node --import tsx lab/smoke-agent.ts",
     "lock:versions": "node --import tsx lab/lock-versions.ts",
     "lab:prepare": "node --import tsx lab/prepare.ts",
     "db:migrate": "node --import tsx scripts/db-migrate.ts",
-    "test:integration": "vitest run tests/integration"
+    "test:integration": "vitest run tests/integration",
+    "pg": "node --import tsx lab/pg.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",

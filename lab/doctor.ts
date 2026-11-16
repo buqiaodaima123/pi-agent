@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 import { totalmem, freemem } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { createPool } from "../src/storage/db.js";
 import {
   ConfigError,
   describeCapabilities,
@@ -174,6 +175,26 @@ async function main(): Promise<void> {
     config !== null && services !== null && telemetry !== null
       ? describeCapabilities(config, services, telemetry)
       : null;
+
+  if (config !== null) {
+    try {
+      const pool = createPool({ connectionString: config.databaseUrl, maxConnections: 1, statementTimeoutMs: 1_000 });
+      const ping = await Promise.race([
+        pool.query("select 1 as ok"),
+        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("timeout")), 2_000)),
+      ]);
+      await pool.end();
+      results.push({ name: "database", status: ping.rowCount === 1 ? "ok" : "warn", detail: "可连接" });
+    } catch (error) {
+      results.push({
+        name: "database",
+        status: "warn",
+        detail: "不可连接（G0/G2 允许）：" + (error as Error).message.slice(0, 120),
+      });
+    }
+  } else {
+    results.push({ name: "database", status: "skipped", detail: "配置无效，未检查" });
+  }
 
   const failed = results.filter((r) => r.status === "fail");
   const warned = results.filter((r) => r.status === "warn");
