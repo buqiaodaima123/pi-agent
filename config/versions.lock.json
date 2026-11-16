@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-16T13:45:22.634Z",
+  "node": "v24.19.0",
+  "packages": {
+    "@earendil-works/pi-agent-core": "1.5.2",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-schema": "1.5.2",
+    "@larksuiteoapi/node-sdk": "1.76.0",
+    "fastify": "5.12.8",
+    "pg": "8.23.1",
+    "@types/node": "24.10.1",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "demo": {
+    "repository": "https://github.com/open-telemetry/opentelemetry-demo",
+    "tag": "3.1.0",
+    "commit": "dedc0178918e260823323b8d95005a8cb924b007"
+  },
+  "pi": {
+    "version": "1.5.2",
+    "commit": "b4afdddf44e059c67ccf5097e5317d913521b470"
+  },
+  "workspace": {
+    "head": null,
+    "dirty": null
+  },
+  "configHashes": {
+    "package.json": "5d99177686d9745047404372ae69aac953d712599b80fd899451d4d01cb6a05c",
+    "config/services.json": "2b8de24b0cde948f97e9a1c47aff4b0daa5359db67fb040cc4d1186d2840ca90",
+    "config/budgets.json": "e9b41538addafcbeb36510dea4e4165a8272ef66d5a1d21dc9ffe6429aea8afb",
+    "config/telemetry-mapping.json": "518dec9313c616b9ad995f2319c060b8b66a5581bf8a43f65081f6a3a742982f",
+    "config/model-pricing.json": "6698292874d39031f22662f9eee9f1aac50c0cf5b341068df260c537661c5f50"
+  },
+  "notes": [
+    "tsconfig 使用 skipLibCheck=true：pi-ai 依赖的 @google/genai 类型在无 DOM lib 环境下报错，属第三方 .d.ts 问题。",
+    "telemetry-mapping.verified=false：G0 尚未用真实探针确认字段映射。"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "currency": "USD",
+  "note": "未知价格必须为 null，不得写 0。评测前按供应商公开价填入并记录来源与日期。",
+  "updatedAt": null,
+  "models": {
+    "anthropic": {
+      "claude-sonnet-4-5": {
+        "inputPerMTok": null,
+        "outputPerMTok": null,
+        "cacheReadPerMTok": null,
+        "cacheWritePerMTok": null,
+        "source": null,
+        "retrievedAt": null
+      },
+      "claude-haiku-4-5": {
+        "inputPerMTok": null,
+        "outputPerMTok": null,
+        "cacheReadPerMTok": null,
+        "cacheWritePerMTok": null,
+        "source": null,
+        "retrievedAt": null
+      }
+    }
+  }
+}

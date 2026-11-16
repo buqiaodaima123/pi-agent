@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "status": "unverified",
+  "note": "G0 阶段字段映射尚未用真实探针确认；verified=false 时工具必须返回 DATA_NOT_READY，不得以默认值冒充。",
+  "verified": false,
+  "verifiedAt": null,
+  "sources": {
+    "prometheus": {
+      "baseUrlEnv": "PROMETHEUS_URL",
+      "scrapeIntervalSeconds": null,
+      "probes": {
+        "seriesSample": null,
+        "errorRateSeries": null,
+        "latencyHistogram": null
+      }
+    },
+    "opensearch": {
+      "baseUrlEnv": "OPENSEARCH_URL",
+      "indexPattern": "otel-logs-*",
+      "fields": {
+        "timestamp": null,
+        "serviceName": null,
+        "severity": null,
+        "body": null,
+        "traceId": null
+      },
+      "sampleDocument": null
+    },
+    "jaeger": {
+      "baseUrlEnv": "JAEGER_URL",
+      "serviceListProbe": null,
+      "traceProbe": null
+    }
+  },
+  "metricTemplates": {
+    "http_error_rate": {
+      "query": null,
+      "unit": "ratio",
+      "notes": "待真实 series 确认后填写"
+    },
+    "http_request_rate": {
+      "query": null,
+      "unit": "requests/second",
+      "notes": "待真实 series 确认后填写"
+    },
+    "http_latency_p95": {
+      "query": null,
+      "unit": "milliseconds",
+      "notes": "待真实 series 确认后填写"
+    }
+  }
+}
