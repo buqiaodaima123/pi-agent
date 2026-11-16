@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-16T13:45:22.634Z",
+  "generatedAt": "2026-11-16T14:03:55.615Z",
   "node": "v24.19.0",
   "packages": {
     "@earendil-works/pi-agent-core": "1.5.2",
@@ -10,6 +10,7 @@
     "fastify": "5.12.8",
     "pg": "8.23.1",
     "@types/node": "24.10.1",
+    "@types/pg": "^8.15.6",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
     "vitest": "4.1.12"
@@ -24,11 +25,11 @@
     "commit": "b4afdddf44e059c67ccf5097e5317d913521b470"
   },
   "workspace": {
-    "head": null,
-    "dirty": null
+    "head": "62706679038090cc92baef89767931435d593c07",
+    "dirty": true
   },
   "configHashes": {
-    "package.json": "5d99177686d9745047404372ae69aac953d712599b80fd899451d4d01cb6a05c",
+    "package.json": "2f33b31f4491f95787572ed903eeddc2b52216d6d93108924e62590c2ac484e4",
     "config/services.json": "2b8de24b0cde948f97e9a1c47aff4b0daa5359db67fb040cc4d1186d2840ca90",
     "config/budgets.json": "e9b41538addafcbeb36510dea4e4165a8272ef66d5a1d21dc9ffe6429aea8afb",
     "config/telemetry-mapping.json": "518dec9313c616b9ad995f2319c060b8b66a5581bf8a43f65081f6a3a742982f",

@@ -14,7 +14,9 @@
     "test": "vitest run",
     "smoke": "node --import tsx lab/smoke-agent.ts",
     "lock:versions": "node --import tsx lab/lock-versions.ts",
-    "lab:prepare": "node --import tsx lab/prepare.ts"
+    "lab:prepare": "node --import tsx lab/prepare.ts",
+    "db:migrate": "node --import tsx scripts/db-migrate.ts",
+    "test:integration": "vitest run tests/integration"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
@@ -26,6 +28,7 @@
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "@types/pg": "^8.15.6",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
     "vitest": "4.1.12"
