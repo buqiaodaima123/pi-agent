@@ -17,12 +17,16 @@
     "lab:prepare": "node --import tsx lab/prepare.ts",
     "db:migrate": "node --import tsx scripts/db-migrate.ts",
     "test:integration": "vitest run tests/integration",
-    "pg": "node --import tsx lab/pg.ts"
+    "pg": "node --import tsx lab/pg.ts",
+    "lab:up": "node --import tsx lab/lab-up.ts",
+    "lab:down": "node --import tsx lab/lab-down.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
     "@earendil-works/pi-ai": "1.5.2",
     "@earendil-works/pi-schema": "1.5.2",
+    "@grpc/grpc-js": "^1.14.0",
+    "@grpc/proto-loader": "^0.8.0",
     "@larksuiteoapi/node-sdk": "1.76.0",
     "fastify": "5.12.8",
     "pg": "8.23.1"

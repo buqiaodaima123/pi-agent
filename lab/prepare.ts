@@ -35,30 +35,37 @@ const generated: string[] = [];
 
 for (const file of COMPOSE_FILES) {
   const source = readFileSync(join(demoDir, file), "utf8");
-  // 规格 3.3.4：移除固定 container_name，避免与用户已有容器冲突
+  // 规格 3.3.4：移除固定 container_name；规格 16.7：发布端口只绑 localhost。
+  // compose 的 ports 是序列合并，用 override 追加会重复发布，因此在生成阶段改写。
   const stripped = source
     .split(/\r?\n/)
     .filter((line) => !/^\s*container_name:/.test(line))
-    .join("\n");
+    .join("\n")
+    .replace(/^(\s*-\s*)"(\$\{[A-Z0-9_]+\}):(\$\{[A-Z0-9_]+\})"(\s*)$/gm, '$1"127.0.0.1:$2:$3"$4');
   const target = join(outDir, file.replace(/\.yaml$/, ".piops.yaml"));
   writeFileSync(target, "name: piops-demo\n" + stripped + "\n", "utf8");
   generated.push(target);
 }
 
 // 只对本次链路实际使用的入口做 localhost 绑定；其余端口保持 Demo 默认并在 manifest 标注
-const localhostOverride = `name: piops-demo
-services:
-  frontend:
-    ports: ["127.0.0.1:8080:8080"]
-  prometheus:
-    ports: ["127.0.0.1:9090:9090"]
-  jaeger:
-    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4317:4317"]
-  opensearch:
-    ports: ["127.0.0.1:9200:9200"]
-  grafana:
-    ports: ["127.0.0.1:3001:3000"]
-`;
+// 端口已在上面逐行改写为 127.0.0.1 绑定，这里只保留项目名，避免 compose 序列合并导致重复发布。
+const localhostOverride = [
+  "name: piops-demo",
+  "services:",
+  "  product-catalog:",
+  '    ports: ["127.0.0.1:${PRODUCT_CATALOG_PORT}:${PRODUCT_CATALOG_PORT}"]',
+  "    deploy:",
+  "      resources:",
+  "        limits:",
+  "          memory: 256M",
+  "    environment:",
+  "      GOMEMLIMIT: 200MiB",
+  "  jaeger:",
+  '    ports: ["127.0.0.1:${JAEGER_UI_PORT}:${JAEGER_UI_PORT}"]',
+  "  opensearch:",
+  '    ports: ["127.0.0.1:9200:9200"]',
+  "",
+].join("\n");
 const overridePath = join(outDir, "piops.localhost.yaml");
 writeFileSync(overridePath, localhostOverride, "utf8");
 generated.push(overridePath);

@@ -2,7 +2,7 @@
 
 面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链和部署版本代码，输出有证据的诊断与下一步建议。
 
-> 当前状态：**G0 完成；G2 的领域契约、迁移、队列与 outbox 已实现，并已在本地 PostgreSQL 16.10 上跑通 5 个集成测试；G1（Demo 演练环境）仍受 Docker engine 阻塞。**
+> 当前状态：**G0 完成；G2 的领域契约、迁移、队列与 outbox 已实现并在本地 PostgreSQL 16.10 上通过 5 个集成测试；G1 已启动最小演练环境（product-catalog + otel-collector + prometheus + jaeger + opensearch），指标与链路已实测到真实数据，应用日志管道未打通、D04 尚未注入。**
 > 本文只描述已实现并有测试输出的部分，未验证能力一律标注。
 
 ## 已完成
@@ -24,6 +24,9 @@
 | 迁移验证 | `npm run db:migrate` 在真实库执行 `001_init.sql`，12 张表建立成功 |
 | 集成测试 | `npm run test:integration` → **5 passed**（重复投递只建 1 个 run、attempt 写入、旧 token heartbeat 失败、finish 原子性 + 旧 lease 拒绝、outbox 领取发送、回收幂等） |
 | 测试汇总 | `npm test` → **22 passed** |
+| 演练环境（最小集） | `npm run lab:up` 启动 product-catalog/otel-collector/prometheus/jaeger/opensearch/flagd/astronomy-db；`lab/probe-product.ts` 真实 gRPC 调用返回 10 个商品 |
+| 遥测实测 | `lab/telemetry-probe.ts`：Prometheus 1460+ series（`http_server_request_duration_seconds_*`）、Jaeger 服务列表含 product-catalog、OpenSearch 索引 `otel-logs-*` |
+| 已知缺口 | 应用日志未进 OpenSearch（当前只有 `otelcol-contrib` 自身日志）；完整 core 栈需约 3GB，与用户已有 Dify/deer-flow 叠加时内存不足 |
 
 ## 未完成 / 未验证（明确标注）
 
