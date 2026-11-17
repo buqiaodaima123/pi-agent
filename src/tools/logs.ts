@@ -37,7 +37,15 @@ export function createSearchLogsTool(deps: { pool: pg.Pool; mapping: TelemetryMa
           ...(params.traceId === undefined ? {} : { traceId: params.traceId }),
           limit: params.limit ?? 50,
         });
-        if (result.hits.length === 0) return toAgentResult(replyEmpty({ total: 0, query: params.text ?? null }));
+        if (result.hits.length === 0) {
+          return toAgentResult(
+            replyEmpty({
+              total: 0,
+              query: params.text ?? null,
+              hint: "该服务/关键词在本窗口没有日志：不要换关键词重复查同一服务，改用 find_traces / query_metrics / get_deployment。",
+            }),
+          );
+        }
         const evidence = await saveEvidence(deps.pool, {
           runId: deps.scope.runId,
           attemptId: deps.scope.attemptId,

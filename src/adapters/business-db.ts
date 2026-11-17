@@ -38,13 +38,14 @@ export async function inspectDatabase(pool: pg.Pool, view: BusinessDbView, allow
   if (view.view === "locks") {
     const result = await pool.query(
       `SELECT waiting.pid AS waiting_pid, blocking.pid AS blocking_pid,
-              waiting.relname AS relation, waiting.locktype,
+              c.relname AS relation, waiting.locktype, waiting.mode,
               now() - waiting.query_start AS waiting_duration
          FROM pg_locks waiting
          JOIN pg_locks blocking
            ON waiting.locktype = blocking.locktype
           AND waiting.relation = blocking.relation
           AND waiting.pid <> blocking.pid
+         LEFT JOIN pg_class c ON c.oid = waiting.relation
         WHERE NOT waiting.granted
         LIMIT 50`,
     );

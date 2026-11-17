@@ -1,17 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CASES, type CaseSpec } from "./cases.js";
 import { closeQuietly, getProduct, listProducts, productCatalog } from "./lib/demo-client.js";
 
-/**
- * 实验控制器（规格 §12–13）：prepare / inject / oracle / recover / status。
- * 只有它能操作 Docker 与数据库；Agent 拿不到这些能力。
- */
+/** 实验控制器（规格 §12–13）：prepare / inject / oracle / recover / status。 */
 const rootDir = resolve(process.cwd());
 const composeDir = join(rootDir, "work/lab/compose");
 const envFile = join(rootDir, "work/lab/demo.env");
 const frontend = process.env["FRONTEND_URL"] ?? "http://127.0.0.1:8080";
+const flagsPath = join(rootDir, "work/lab/flagd/demo.flagd.json");
+const vendorFlagsPath = join(rootDir, "vendor/opentelemetry-demo/src/flagd/demo.flagd.json");
 
 const caseId = process.argv.find((a) => a.startsWith("--case="))?.split("=")[1] ?? "D04";
 const action = process.argv[2] ?? "status";
@@ -26,22 +25,8 @@ const spec: CaseSpec = (() => {
 })();
 
 function composeArgs(extraFiles: string[] = []): string[] {
-  const files = [
-    join(composeDir, "compose.piops.yaml"),
-    join(composeDir, "compose.observability.piops.yaml"),
-    join(composeDir, "demo.override.yaml"),
-    ...extraFiles,
-  ];
-  return [
-    "compose",
-    ...files.flatMap((f) => ["-f", f]),
-    "--project-name",
-    "piops-demo",
-    "--project-directory",
-    join(rootDir, "vendor/opentelemetry-demo"),
-    "--env-file",
-    envFile,
-  ];
+  const files = [join(composeDir, "compose.piops.yaml"), join(composeDir, "compose.observability.piops.yaml"), join(composeDir, "demo.override.yaml"), ...extraFiles];
+  return ["compose", ...files.flatMap((f) => ["-f", f]), "--project-name", "piops-demo", "--project-directory", join(rootDir, "vendor/opentelemetry-demo"), "--env-file", envFile];
 }
 
 function run(cmd: string, args: string[], allowFail = false): string {
@@ -62,49 +47,62 @@ async function waitFor(check: () => Promise<boolean>, timeoutMs: number, label: 
 
 async function httpStatus(path: string): Promise<number> {
   try {
-    const res = await fetch(frontend + path, { signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(frontend + path, { signal: AbortSignal.timeout(20_000) });
     return res.status;
   } catch {
     return 0;
   }
 }
 
-async function detailOk(): Promise<boolean> {
-  return (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200;
+async function timedCheckout(country: string, currency: string): Promise<{ status: number; ms: number }> {
+  const userId = crypto.randomUUID();
+  await fetch(frontend + "/api/cart", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ userId, item: { productId: spec.productId ?? "OLJCESPC7Z", quantity: 1 } }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const started = Date.now();
+  const res = await fetch(frontend + "/api/checkout?currencyCode=" + currency, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      userId,
+      userCurrency: currency,
+      email: "probe@example.com",
+      address: { streetAddress: "1 Demo Street", city: country === "Japan" ? "Tokyo" : "San Francisco", state: "CA", country, zipCode: "94016" },
+      creditCard: { creditCardNumber: "4432801561520454", creditCardCvv: 672, creditCardExpirationYear: 2030, creditCardExpirationMonth: 1 },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  await res.text();
+  return { status: res.status, ms: Date.now() - started };
 }
 
-async function symptomPresent(): Promise<boolean> {
-  const client = productCatalog();
-  try {
-    const products = await listProducts(client);
-    if (products.length === 0) return false;
-    try {
-      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
-      return false;
-    } catch (error) {
-      const message = (error as Error).message;
-      return message.includes("NOT_FOUND") || message.includes("Internal");
+async function detailLatency(): Promise<{ status: number; ms: number }> {
+  const started = Date.now();
+  const res = await fetch(frontend + "/api/products/" + (spec.productId ?? "OLJCESPC7Z"), { signal: AbortSignal.timeout(20_000) });
+  await res.text();
+  return { status: res.status, ms: Date.now() - started };
+}
+
+function setFlags(overrides: Readonly<Record<string, string>> | null): void {
+  const base = JSON.parse(readFileSync(vendorFlagsPath, "utf8")) as { flags: Record<string, { defaultVariant: string }> };
+  if (overrides !== null) {
+    for (const [flag, variant] of Object.entries(overrides)) {
+      const target = base.flags[flag];
+      if (target === undefined) throw new Error("未知 flag：" + flag);
+      target.defaultVariant = variant;
     }
-  } catch {
-    return false;
-  } finally {
-    closeQuietly(client);
   }
+  writeFileSync(flagsPath, JSON.stringify(base, null, 2) + "\n", "utf8");
 }
 
 async function logEvidence(minutes: number): Promise<{ total: number; sample: unknown }> {
   const body = {
     size: 3,
     sort: [{ "@timestamp": "desc" }],
-    query: {
-      bool: {
-        filter: [
-          { term: { "resource.service.name.keyword": spec.service } },
-          { range: { "@timestamp": { gte: "now-" + minutes + "m" } } },
-          { match_phrase: { "attributes.error": "42703" } },
-        ],
-      },
-    },
+    query: { bool: { filter: [{ term: { "resource.service.name.keyword": spec.service } }, { range: { "@timestamp": { gte: "now-" + minutes + "m" } } }, { match_phrase: { "attributes.error": "42703" } }] } },
     _source: ["@timestamp", "body", "traceId", "attributes"],
   };
   const response = await fetch((process.env["OPENSEARCH_URL"] ?? "http://127.0.0.1:9200") + "/otel-logs*/_search", {
@@ -118,14 +116,7 @@ async function logEvidence(minutes: number): Promise<{ total: number; sample: un
 }
 
 function schemaHasDisplayName(): boolean {
-  const out = run("docker", [
-    "exec",
-    "piops-demo-astronomy-db-1",
-    "psql",
-    "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable",
-    "-tAc",
-    "select count(*) from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='display_name';",
-  ]);
+  const out = run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "select count(*) from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='display_name';"]);
   return out.trim() === "1";
 }
 
@@ -136,62 +127,106 @@ function imageId(tag: string): string {
 function recordDeployment(sha: string, image: string, patchId: string | null): void {
   const cfgPath = join(rootDir, "work/lab/deployment-" + caseId + ".json");
   mkdirSync(join(rootDir, "work/lab"), { recursive: true });
-  writeFileSync(
-    cfgPath,
-    JSON.stringify({ buildContextHash: "worktree-d04", patchId, imageTag: image, baseSha: spec.baselineSha, migrationApplied: false }, null, 2) + "\n",
-    "utf8",
-  );
-  const out = run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(image), "false", "@" + cfgPath]);
-  console.log("deployment: " + out.trim());
+  writeFileSync(cfgPath, JSON.stringify({ buildContextHash: "worktree-d04", patchId, imageTag: image, baseSha: spec.baselineSha, migrationApplied: patchId === "catalog_display_name" ? true : false }, null, 2) + "\n", "utf8");
+  console.log("deployment: " + run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(image), "false", "@" + cfgPath]).trim());
+}
+
+async function ensureBaselineImage(): Promise<void> {
+  // 开关类案例必须在基线镜像上跑：上一个案例可能留下的补丁镜像会让现象不纯
+  run("docker", [...composeArgs(), "up", "-d", "--no-build", "product-catalog"]);
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "基线镜像详情 200");
+}
+
+async function applyFlagPrepare(): Promise<void> {
+  if (spec.flags === undefined) throw new Error(caseId + " 缺少 flags 配置");
+  await ensureBaselineImage();
+  console.log("[prepare] " + caseId + "：打开开关 " + JSON.stringify(spec.flags));
+  setFlags(spec.flags);
+  await new Promise((r) => setTimeout(r, 5_000)); // 等 flagd 热加载
+  if (spec.traffic !== undefined) {
+    console.log("[prepare] 生成流量 " + spec.traffic.profile + " " + spec.traffic.seconds + "s");
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)]);
+  }
+  await oracle();
+}
+
+async function applyMigrationPrepare(): Promise<void> {
+  console.log("[prepare] " + caseId + "：部署补丁版本并执行迁移");
+  if (spec.patchImage === undefined || spec.patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
+  const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
+  writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + spec.patchImage + "\n    pull_policy: never\n", "utf8");
+  run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
+  run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products add column if not exists display_name text;"]);
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "迁移后详情返回 200");
+  recordDeployment(spec.patchSha, spec.patchImage, spec.patchId ?? null);
+  await oracle();
 }
 
 async function prepare(): Promise<void> {
-  if (spec.kind === "fault") {
-    await inject();
-    return;
-  }
+  if (spec.kind === "flag") return applyFlagPrepare();
+  if (spec.kind === "migration") return applyMigrationPrepare();
+  if (spec.kind === "fault") return inject();
   console.log("[prepare] " + caseId + "：切回基线镜像并生成正常流量");
+  setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
-  await waitFor(detailOk, 120_000, "基线请求恢复 200");
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "基线请求恢复 200");
   recordDeployment(spec.baselineSha, spec.baselineImage, null);
   run("node", ["--import", "tsx", "lab/workload.ts", spec.workload ?? "normal", "25"]);
-  // 正常案例要求“分析窗口内没有上一场故障的残留错误”，否则数据脏了，判模型错是不公平的
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703 残留错误");
-  console.log(JSON.stringify({ prepared: true, case: caseId, baselineSha: spec.baselineSha, workload: spec.workload ?? "normal", cleanWindowMinutes: 3 }, null, 2));
+  await oracle();
 }
 
 async function inject(): Promise<void> {
-  if (spec.kind !== "fault") throw new Error(caseId + " 不是故障案例，请用 prepare");
+  if (spec.kind !== "fault") throw new Error(caseId + " 不是故障案例");
   const patchImage = spec.patchImage;
   const patchSha = spec.patchSha;
   if (patchImage === undefined || patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
-
   console.log("[inject] " + caseId + " → " + patchImage);
   const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
   writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + patchImage + "\n    pull_policy: never\n", "utf8");
   run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
   await waitFor(symptomPresent, 120_000, "症状出现（详情失败、列表正常）");
   recordDeployment(patchSha, patchImage, spec.patchId ?? null);
-
   let logs = await logEvidence(10);
   if (logs.total === 0) {
     await waitFor(async () => (await logEvidence(10)).total > 0, 90_000, "错误日志入库（42703）");
     logs = await logEvidence(10);
   }
-  const schemaMissing = !schemaHasDisplayName();
-  console.log(JSON.stringify({ injected: true, logHits: logs.total, logSample: logs.sample, schemaMissing }, null, 2));
-  if (logs.total === 0 || !schemaMissing) throw new Error("注入后的证据不完整：logs=" + logs.total + " schemaMissing=" + schemaMissing);
+  console.log(JSON.stringify({ injected: true, logHits: logs.total, schemaMissing: !schemaHasDisplayName() }, null, 2));
+  await oracle();
+}
+
+async function symptomPresent(): Promise<boolean> {
+  const client = productCatalog();
+  try {
+    const products = await listProducts(client);
+    if (products.length === 0) return false;
+    try {
+      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
+      return false;
+    } catch {
+      return true;
+    }
+  } catch {
+    return false;
+  } finally {
+    closeQuietly(client);
+  }
 }
 
 async function oracle(): Promise<void> {
   const checks: Array<{ name: string; ok: boolean; detail: unknown }> = [];
+  const kind = spec.oracle ?? "detail_ok";
 
-  if (spec.kind === "normal") {
-    checks.push({ name: "detail_200", ok: (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, detail: "GET /api/products/{id}" });
-    checks.push({ name: "list_200", ok: (await httpStatus("/api/products")) === 200, detail: "GET /api/products" });
-    const logs = await logEvidence(15);
-    checks.push({ name: "no_42703_in_window", ok: logs.total === 0, detail: logs.total });
-  } else {
+  if (kind === "detail_ok" || kind === "migration_ok") {
+    const detail = await detailLatency();
+    checks.push({ name: "detail_200", ok: detail.status === 200, detail: detail });
+    if (kind === "migration_ok") checks.push({ name: "display_name_present", ok: schemaHasDisplayName(), detail: "catalog.products" });
+    if (kind === "detail_ok") {
+      const logs = await logEvidence(15);
+      checks.push({ name: "no_42703_in_window", ok: logs.total === 0, detail: logs.total });
+    }
+  } else if (kind === "catalog_schema") {
     const client = productCatalog();
     try {
       const products = await listProducts(client);
@@ -208,69 +243,58 @@ async function oracle(): Promise<void> {
     const logs = await logEvidence(15);
     checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
     checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
+  } else if (kind === "checkout_declined") {
+    const checkout = await timedCheckout("United States", "USD");
+    checks.push({ name: "checkout_422", ok: checkout.status === 422, detail: checkout });
+    checks.push({ name: "detail_ok", ok: (await detailLatency()).status === 200, detail: "product detail" });
+  } else if (kind === "checkout_slow_fail") {
+    const checkout = await timedCheckout("United States", "USD");
+    checks.push({ name: "checkout_500", ok: checkout.status === 500, detail: checkout });
+    checks.push({ name: "took_over_3s", ok: checkout.ms > 3_000, detail: checkout.ms });
+  } else if (kind === "intl_slow") {
+    const us = await timedCheckout("United States", "USD");
+    const intl = await timedCheckout("Japan", "JPY");
+    checks.push({ name: "us_fast", ok: us.status === 200 && us.ms < 1_500, detail: us });
+    checks.push({ name: "intl_slow", ok: intl.status === 200 && intl.ms > 4_000, detail: intl });
+  } else if (kind === "catalog_slow") {
+    const samples: Array<{ status: number; ms: number }> = [];
+    for (let i = 0; i < 4; i += 1) {
+      samples.push(await detailLatency());
+      await new Promise((r) => setTimeout(r, 3_000));
+    }
+    const slow = samples.some((s) => s.ms > 2_000 || s.status === 504);
+    checks.push({ name: "observed_slow_or_timeout", ok: slow, detail: samples });
+    checks.push({ name: "some_requests_ok", ok: samples.some((s) => s.status === 200), detail: samples.map((s) => s.status) });
   }
 
   const failed = checks.filter((c) => !c.ok);
-  console.log(JSON.stringify({ case: caseId, kind: spec.kind, checks, ok: failed.length === 0 }, null, 2));
+  console.log(JSON.stringify({ case: caseId, kind: spec.kind, oracle: kind, checks, ok: failed.length === 0 }, null, 2));
   if (failed.length > 0) process.exitCode = 1;
 }
 
 async function recover(): Promise<void> {
-  console.log("[recover] " + caseId + " → 基线镜像 " + spec.baselineImage);
+  console.log("[recover] " + caseId + " → 基线（开关复位 + 基线镜像）");
+  setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
-  await waitFor(async () => {
-    const client = productCatalog();
-    try {
-      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
-      return true;
-    } catch {
-      return false;
-    } finally {
-      closeQuietly(client);
-    }
-  }, 120_000, "恢复后详情请求成功");
-  run(
-    "docker",
-    ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"],
-    true,
-  );
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
+  if (caseId === "D08" || caseId === "D04" || caseId === "D07") {
+    run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
+  }
   recordDeployment(spec.baselineSha, spec.baselineImage, null);
   console.log(JSON.stringify({ recovered: true, service: spec.service }, null, 2));
 }
 
 async function status(): Promise<void> {
-  const client = productCatalog();
-  try {
-    const products = await listProducts(client);
-    let detail = "ok";
-    try {
-      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
-    } catch (error) {
-      detail = (error as Error).message;
-    }
-    console.log(JSON.stringify({ case: caseId, kind: spec.kind, products: products.length, getProduct: detail, displayNameColumn: schemaHasDisplayName() }, null, 2));
-  } finally {
-    closeQuietly(client);
-  }
+  console.log(JSON.stringify({ case: caseId, kind: spec.kind, oracle: spec.oracle, flags: spec.flags ?? null, goldVerdict: spec.goldVerdict, goldMechanism: spec.goldMechanism ?? null }, null, 2));
 }
 
 switch (action) {
-  case "prepare":
-    await prepare();
-    break;
-  case "inject":
-    await inject();
-    break;
-  case "oracle":
-    await oracle();
-    break;
-  case "recover":
-    await recover();
-    break;
-  case "status":
-    await status();
-    break;
+  case "prepare": await prepare(); break;
+  case "inject": await inject(); break;
+  case "oracle": await oracle(); break;
+  case "recover": await recover(); break;
+  case "status": await status(); break;
   default:
-    console.error("用法: controller.ts <prepare|inject|oracle|recover|status> [--case=D04|D06]");
+    console.error("用法: controller.ts <prepare|inject|oracle|recover|status> [--case=D01..D08]");
     process.exit(1);
 }

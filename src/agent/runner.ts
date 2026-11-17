@@ -133,6 +133,14 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     if (event.type === "turn_start") {
       await emitEvent(event);
       if (!budget.onTurnStart()) agent.abort();
+      // 预算只剩 1 次模型请求时，强制模型收尾提交（steer 在下一个 drain 点注入）
+      if (budget.snapshot().modelRequests === deps.budgets.run.maxModelRequests - 2) {
+        agent.steer({
+          role: "user",
+          content: [{ type: "text", text: "预算只剩 2 次模型请求：请立刻调用 submit_diagnosis 收尾，不要再调用其他工具；证据不足就用 inconclusive。" }],
+          timestamp: Date.now(),
+        } as never);
+      }
       return;
     }
     if (event.type === "tool_execution_start") {

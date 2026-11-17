@@ -68,11 +68,11 @@ export function createGetTraceTool(deps: { pool: pg.Pool; mapping: JaegerMapping
         const errorSpans = trace.spans.filter((s) => s.error);
         const evidence = await saveEvidence(deps.pool, {
           runId: deps.scope.runId, attemptId: deps.scope.attemptId, toolCallId, tool: "get_trace",
-          kind: "trace", service: errorSpans[0]?.service ?? deps.scope.allowedServices[0] ?? "unknown",
+          kind: "trace", service: deps.scope.allowedServices[0] ?? "unknown",
           environment: deps.scope.environment, observedAt: new Date().toISOString(),
           temporalScope: "incident_window", source: { backend: "jaeger", queryHash: "trace:" + params.traceId },
           summary: "trace " + params.traceId + " 共 " + trace.spans.length + " span，错误 " + errorSpans.length + " 个",
-          facts: { traceId: trace.traceId, spans: trace.spans.slice(0, 50) },
+          facts: { traceId: trace.traceId, spanServices: [...new Set(trace.spans.map((s) => s.service))], spans: trace.spans.slice(0, 50) },
           truncated: trace.truncated || trace.spans.length > 50,
         });
         return toAgentResult(replyOk({ traceId: trace.traceId, spans: trace.spans.slice(0, 50), errorSpans: errorSpans.length }, [evidence.id], trace.truncated));

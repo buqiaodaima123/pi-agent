@@ -51,10 +51,7 @@ const input: IncidentInput = {
   symptom: spec.symptom,
   severity: "warning",
   observedAt: now.toISOString(),
-  window: {
-    start: new Date(now.getTime() - (spec.kind === "normal" ? 3 : 10) * 60_000).toISOString(),
-    end: now.toISOString(),
-  },
+  window: { start: new Date(now.getTime() - 3 * 60_000).toISOString(), end: now.toISOString() },
   labels: {
     case: caseId,
     benchmark: "true",
@@ -109,13 +106,15 @@ console.log(
   JSON.stringify(
     {
       case: caseId,
-      expected: spec.gold,
+      expected: { verdict: spec.goldVerdict, mechanism: spec.goldMechanism ?? null },
       status,
       error: runRow.rows[0]?.error_code ?? null,
       verdict: diag.rows[0]?.payload?.verdict ?? null,
       mechanism: diag.rows[0]?.payload?.rootCause?.mechanism ?? null,
       summary: diag.rows[0]?.payload?.summary ?? null,
-      match: (diag.rows[0]?.payload?.verdict ?? null) === spec.gold,
+      match:
+        (diag.rows[0]?.payload?.verdict ?? null) === spec.goldVerdict &&
+        (spec.goldMechanism === undefined || (diag.rows[0]?.payload?.rootCause?.mechanism ?? null) === spec.goldMechanism),
       evidence: evidence.rows[0]?.n ?? 0,
       toolCalls: tools.rows,
       usage: runRow.rows[0]?.usage_json ?? null,
