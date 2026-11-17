@@ -1,24 +1,19 @@
-import { join } from "node:path";
-import {
-  describeCapabilities,
-  loadAppConfig,
-  loadBudgets,
-  loadServices,
-  loadTelemetryMapping,
-  ConfigError,
-} from "./config.js";
+import { resolve } from "node:path";
+import { loadAppConfig, loadBudgets, loadServices, loadTelemetryMapping, describeCapabilities, ConfigError } from "./config.js";
+import { createPool } from "./storage/db.js";
+import { buildServer } from "./api/server.js";
+import { runWorker } from "./worker.js";
 
-// 本地开发从 .env 读取；容器环境由 compose 注入，文件不存在时保持 silent。
+type Role = "api" | "worker" | "all" | "capabilities";
+
 try {
   process.loadEnvFile();
 } catch {
-  /* 没有 .env 时使用进程环境变量 */
+  /* 容器内由环境变量注入 */
 }
 
-type Role = "api" | "worker" | "feishu" | "notifier" | "all" | "capabilities";
-
 const role = (process.argv[2] ?? "capabilities") as Role;
-const rootDir = process.cwd();
+const rootDir = resolve(process.cwd());
 
 function fail(message: string): never {
   console.error("PiOps 启动失败：" + message);
@@ -27,11 +22,12 @@ function fail(message: string): never {
 
 function loadAll() {
   try {
-    const config = loadAppConfig();
-    const services = loadServices(rootDir);
-    const budgets = loadBudgets(rootDir);
-    const telemetry = loadTelemetryMapping(rootDir);
-    return { config, services, budgets, telemetry };
+    return {
+      config: loadAppConfig(),
+      services: loadServices(rootDir),
+      budgets: loadBudgets(rootDir),
+      mapping: loadTelemetryMapping(rootDir),
+    };
   } catch (error) {
     if (error instanceof ConfigError) fail(error.message);
     throw error;
@@ -39,24 +35,40 @@ function loadAll() {
 }
 
 const loaded = loadAll();
-const capabilities = describeCapabilities(loaded.config, loaded.services, loaded.telemetry);
+const capabilities = describeCapabilities(loaded.config, loaded.services, loaded.mapping);
 
-switch (role) {
-  case "capabilities": {
-    console.log(JSON.stringify({ role, capabilities, budgets: loaded.budgets.queue.workerConcurrency }, null, 2));
-    break;
-  }
-  case "api":
-  case "worker":
-  case "feishu":
-  case "notifier":
-  case "all": {
-    fail("角色 " + role + " 在 G0 尚未实现（计划于 G2/G3 接入 Fastify、队列与飞书；当前仅提供 capabilities 自检）");
-    break;
-  }
-  default: {
-    fail("未知角色：" + String(role) + "（可用：capabilities）");
-  }
+if (role === "capabilities") {
+  console.log(JSON.stringify({ role, capabilities, budgets: loaded.budgets.queue.workerConcurrency }, null, 2));
+  process.exit(0);
 }
 
-void join;
+const pool = createPool({ connectionString: loaded.config.databaseUrl });
+const controller = new AbortController();
+const shutdown = (signal: string): void => {
+  if (controller.signal.aborted) return;
+  console.error("[main] " + signal + " received, shutting down");
+  controller.abort();
+};
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+
+if (role === "api" || role === "all") {
+  const app = buildServer({ pool, ...loaded, capabilities });
+  await app.listen({ host: loaded.config.host, port: loaded.config.port });
+  console.error("[main] api listening on http://" + loaded.config.host + ":" + loaded.config.port);
+}
+
+if (role === "worker" || role === "all") {
+  void runWorker({ pool, config: loaded.config, rootDir, signal: controller.signal }).catch((error: Error) => {
+    console.error("[main] worker crashed: " + error.message);
+    process.exitCode = 1;
+  });
+}
+
+if (role !== "api" && role !== "worker" && role !== "all") {
+  fail("未知角色：" + String(role) + "（可用：api/worker/all/capabilities）");
+}
+
+controller.signal.addEventListener("abort", () => {
+  void pool.end();
+});

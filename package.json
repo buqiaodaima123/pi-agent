@@ -27,7 +27,9 @@
     "lab:workload": "node --import tsx lab/workload.ts",
     "tools:probe": "node --import tsx scripts/tools-probe.ts",
     "incident:create": "node --import tsx scripts/incident-create.ts",
-    "incident:show": "node --import tsx scripts/incident-show.ts"
+    "incident:show": "node --import tsx scripts/incident-show.ts",
+    "api": "node --import tsx src/main.ts api",
+    "worker": "node --import tsx src/main.ts worker"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
