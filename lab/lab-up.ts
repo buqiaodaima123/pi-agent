@@ -87,7 +87,7 @@ function writeDemoEnv(): void {
 }
 
 function composeArgs(): string[] {
-  const files = ["compose.piops.yaml", "compose.observability.piops.yaml", "piops.localhost.yaml"].map((f) => join(composeDir, f));
+  const files = ["compose.piops.yaml", "compose.observability.piops.yaml", "demo.override.yaml"].map((f) => join(composeDir, f));
   for (const file of files) {
     if (!existsSync(file)) {
       console.error("缺少生成文件 " + file + "，先运行 npm run lab:prepare");

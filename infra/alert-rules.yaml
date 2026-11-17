@@ -1,0 +1,22 @@
+# 基于实测 series 编写：http_server_request_duration_seconds_count{service_name="frontend",http_response_status_code=~"5.."}
+# 指标经 OTLP 推送，导出间隔约 60s；窗口 3m 保证至少 3 个采样点，for 2m 避免单点抖动。
+# 阈值说明：实测故障期 frontend 整体 5xx 比例 ~18%，正常期接近 0；20% 不会触发，故定为 10%。
+groups:
+  - name: piops-demo-error-rate
+    interval: 30s
+    rules:
+      - alert: DemoHighErrorRate
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{service_name="frontend",http_response_status_code=~"5.."}[3m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="frontend"}[3m])), 0.001)
+          ) > 0.10
+        for: 2m
+        labels:
+          severity: critical
+          service: frontend
+          environment: lab
+        annotations:
+          summary: "frontend 5xx 比例超过 10%（3 分钟窗口）"
+          description: "当前 5xx 比例 {{ $value | humanizePercentage }}，服务 frontend"

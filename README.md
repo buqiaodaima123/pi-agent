@@ -2,7 +2,7 @@
 
 面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链和部署版本代码，输出有证据的诊断与下一步建议。
 
-> 当前状态：**G0 完成；G2 的领域契约、迁移、队列与 outbox 已实现并在本地 PostgreSQL 16.10 上通过 5 个集成测试；G1 已启动最小演练环境（product-catalog + otel-collector + prometheus + jaeger + opensearch），指标与链路已实测到真实数据，应用日志管道未打通、D04 尚未注入。**
+> 当前状态：**G0/G1 完成。G1 含完整 core 演练栈（25 容器）、Prometheus 告警规则 + Alertmanager、D04 补丁镜像与部署登记、程序化 oracle 与恢复循环；G2 已交付领域契约/迁移/队列/outbox（含 5 个 PostgreSQL 集成测试）。API、Worker、Pi 工具层尚未实现。**
 > 本文只描述已实现并有测试输出的部分，未验证能力一律标注。
 
 ## 已完成
@@ -26,7 +26,11 @@
 | 测试汇总 | `npm test` → **22 passed** |
 | 演练环境（最小集） | `npm run lab:up` 启动 product-catalog/otel-collector/prometheus/jaeger/opensearch/flagd/astronomy-db；`lab/probe-product.ts` 真实 gRPC 调用返回 10 个商品 |
 | 遥测实测 | `lab/telemetry-probe.ts`：Prometheus 1460+ series（`http_server_request_duration_seconds_*`）、Jaeger 服务列表含 product-catalog、OpenSearch 索引 `otel-logs-*` |
-| 已知缺口 | 应用日志未进 OpenSearch（当前只有 `otelcol-contrib` 自身日志）；完整 core 栈需约 3GB，与用户已有 Dify/deer-flow 叠加时内存不足 |
+| 告警链路 | Prometheus 规则 `DemoHighErrorRate`（frontend 5xx >10% / 3m）→ Alertmanager `piops-api` receiver；实测 firing 并在 AM 中 active |
+| 实验控制器 | `lab/controller.ts`：`inject` 部署补丁并等待症状、`oracle` 四项独立断言、`recover` 回基线并登记部署 |
+| D04 证据 | 日志 `attributes.error` 含 `42703`、gRPC GetProduct NOT_FOUND、schema 无 display_name、deployments 记录 sha/image |
+| 环境验真 | `npm run lab:verify` → 7 项全过（日志 115,868 条、Jaeger 服务列表、告警规则、Alertmanager ready） |
+| 已知缺口 | API 未实现，Alertmanager webhook 投递失败（告警仍 active）；`checkout`/`intl_checkout` workload 未实现（运行时显式退出）；Agent 工具层未实现 |
 
 ## 未完成 / 未验证（明确标注）
 

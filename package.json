@@ -19,7 +19,12 @@
     "test:integration": "vitest run tests/integration",
     "pg": "node --import tsx lab/pg.ts",
     "lab:up": "node --import tsx lab/lab-up.ts",
-    "lab:down": "node --import tsx lab/lab-down.ts"
+    "lab:down": "node --import tsx lab/lab-down.ts",
+    "lab:case": "node --import tsx lab/controller.ts inject",
+    "lab:recover": "node --import tsx lab/controller.ts recover",
+    "lab:oracle": "node --import tsx lab/controller.ts oracle",
+    "lab:verify": "node --import tsx lab/verify.ts",
+    "lab:workload": "node --import tsx lab/workload.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",

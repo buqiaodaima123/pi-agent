@@ -5,7 +5,7 @@ const rootDir = resolve(process.cwd());
 const composeDir = join(rootDir, "work/lab/compose");
 const envFile = join(rootDir, "work/lab/demo.env");
 
-const files = ["compose.piops.yaml", "compose.observability.piops.yaml", "piops.localhost.yaml"].map((f) => join(composeDir, f));
+const files = ["compose.piops.yaml", "compose.observability.piops.yaml", "demo.override.yaml"].map((f) => join(composeDir, f));
 const args = [
   "compose",
   ...files.flatMap((f) => ["-f", f]),

@@ -49,25 +49,10 @@ for (const file of COMPOSE_FILES) {
 
 // 只对本次链路实际使用的入口做 localhost 绑定；其余端口保持 Demo 默认并在 manifest 标注
 // 端口已在上面逐行改写为 127.0.0.1 绑定，这里只保留项目名，避免 compose 序列合并导致重复发布。
-const localhostOverride = [
-  "name: piops-demo",
-  "services:",
-  "  product-catalog:",
-  '    ports: ["127.0.0.1:${PRODUCT_CATALOG_PORT}:${PRODUCT_CATALOG_PORT}"]',
-  "    deploy:",
-  "      resources:",
-  "        limits:",
-  "          memory: 256M",
-  "    environment:",
-  "      GOMEMLIMIT: 200MiB",
-  "  jaeger:",
-  '    ports: ["127.0.0.1:${JAEGER_UI_PORT}:${JAEGER_UI_PORT}"]',
-  "  opensearch:",
-  '    ports: ["127.0.0.1:9200:9200"]',
-  "",
-].join("\n");
-const overridePath = join(outDir, "piops.localhost.yaml");
-writeFileSync(overridePath, localhostOverride, "utf8");
+// 覆盖意图放在 infra/demo.override.yaml（版本化），这里只复制到运行目录
+const overrideSource = readFileSync(join(rootDir, "infra/demo.override.yaml"), "utf8");
+const overridePath = join(outDir, "demo.override.yaml");
+writeFileSync(overridePath, overrideSource, "utf8");
 generated.push(overridePath);
 
 const composeArgs = [

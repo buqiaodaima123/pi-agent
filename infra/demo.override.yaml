@@ -1,0 +1,30 @@
+# 对固定版本 Demo 的最小覆盖（由 lab/prepare.ts 复制进 work/lab 后使用）
+# 路径相对于 --project-directory（vendor/opentelemetry-demo）
+name: piops-demo
+services:
+  product-catalog:
+    ports: ["127.0.0.1:${PRODUCT_CATALOG_PORT}:${PRODUCT_CATALOG_PORT}"]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    environment:
+      GOMEMLIMIT: 200MiB
+  jaeger:
+    ports: ["127.0.0.1:${JAEGER_UI_PORT}:${JAEGER_UI_PORT}"]
+  opensearch:
+    ports: ["127.0.0.1:9200:9200"]
+  prometheus:
+    command:
+      - --web.console.templates=/etc/prometheus/consoles
+      - --web.console.libraries=/etc/prometheus/console_libraries
+      - --storage.tsdb.retention.time=7d
+      - --config.file=/etc/prometheus/piops-prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+      - --web.route-prefix=/
+      - --web.enable-otlp-receiver
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ../../infra/prometheus-config.yaml:/etc/prometheus/piops-prometheus.yaml:ro
+      - ../../infra/alert-rules.yaml:/etc/prometheus/alert-rules.yaml:ro
