@@ -1,0 +1,24 @@
+{
+  "patchId": "catalog_display_name",
+  "case": "D04",
+  "baseSha": "dedc0178918e260823323b8d95005a8cb924b007",
+  "commitSha": "7cd3d40f5f2ccb36898b8512257671401af5449a",
+  "files": [
+    "src/product-catalog/main.go",
+    "src/product-catalog/migrations/002_add_display_name.sql"
+  ],
+  "change": "GetProduct 的 SELECT 读取 COALESCE(p.display_name, p.name)",
+  "migrationApplied": false,
+  "imageTag": "piops/demo-product-catalog:d04-7cd3d40",
+  "build": {
+    "dockerfile": "work/lab/Dockerfile.d04",
+    "context": "work/lab/worktree-d04"
+  },
+  "symptom": "商品详情（GetProduct）对合法商品返回 NOT_FOUND，前端 /api/products/* 返回 500",
+  "evidence": {
+    "runtime": "trace: frontend-proxy 500 + product-catalog GetProduct error",
+    "code": "src/product-catalog/main.go:284",
+    "deployment": "deployments 表 d394c72b",
+    "schema": "catalog.products 无 display_name 列"
+  }
+}
