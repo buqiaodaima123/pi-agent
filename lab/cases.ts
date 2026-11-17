@@ -18,6 +18,8 @@ export interface CaseSpec {
   readonly flags?: Readonly<Record<string, string>>;
   /** oracle 类型，决定 prepare 后如何断言"故障真的生效" */
   /** prepare 后生成一段针对性流量，保证分析窗口内有足够样本 */
+  /** 打开开关后需要重启的服务（清掉长连接，保证开关 100% 生效） */
+  readonly restartServices?: readonly string[];
   readonly traffic?: { readonly profile: "checkout" | "intl_checkout" | "product_detail" | "normal"; readonly seconds: number };
   readonly oracle?: "catalog_schema" | "detail_ok" | "checkout_declined" | "checkout_slow_fail" | "intl_slow" | "catalog_slow" | "migration_ok";
 }
@@ -44,6 +46,7 @@ export const CASES: Record<string, CaseSpec> = {
   },
   D02: {
     id: "D02",
+    restartServices: ["checkout"],
     traffic: { profile: "checkout", seconds: 60 },
     kind: "flag",
     service: "checkout",

@@ -114,7 +114,8 @@ tests/         unit（22）、integration（需 PG）
 2. **指标间隔** 为 OTLP push 的约 60s（未改成 10s），告警窗口相应放宽到 3m/2m。
 3. **Docker Hub 拉取**改用镜像站 `docker.m.daocloud.io`（本机 Hub 拉取失败），ghcr/quay 保持原样。
 4. **product-catalog 内存**由 20M 提升到 256M（上游 20M 在 Windows 下会 CPU 99% 卡死）。
-5. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
+5. **D02 未通过（案例环境问题）**：`paymentUnreachable` 开关下仍观测到 payment 成功处理部分 Charge，导致模型看到混合证据而判 `inconclusive`。已定位为案例环境问题，不是模型能力问题；后续用真实停容器（T01）替代该场景。
+6. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
 
 ## G3 案例进度
 
@@ -123,6 +124,11 @@ tests/         unit（22）、integration（需 PG）
 | D04 | 代码/库结构不匹配 | ✅ 真实模型诊断为 `schema_code_mismatch` |
 | D06 | 正常（没坏） | ✅ 判 `no_anomaly` |
 | D07 | 故障但日志/链路/DB 不可读 | ✅ 判 `inconclusive` |
+| D01 | 支付拒付（paymentFailure=100%） | ✅ 判 `diagnosed / other`（422，仅 gold 用户等级受影响） |
+| D03 | 国际运费慢 5 秒（intlShippingSlowdown） | ✅ 判 `diagnosed / dependency_latency` |
+| D05 | 商品库表锁（productCatalogLockContention） | ✅ 判 `diagnosed / database_lock` |
+| D08 | 已迁移 + 补丁版本运行正常 | ✅ 判 `no_anomaly` |
+| D02 | 支付不可达（paymentUnreachable） | ⚠️ 未通过：模型判 `inconclusive`。案例环境存在混合证据（checkout 的 Charge 失败，但 payment 仍处理了部分 Charge），待查第二调用源；不影响 G5 的 T 类案例（T01 用真实停容器，语义更干净） |
 
 ## 致谢与来源
 

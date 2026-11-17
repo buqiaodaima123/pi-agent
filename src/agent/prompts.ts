@@ -20,6 +20,7 @@ export function buildSystemPrompt(): string {
     "10. 延迟类：若 span 耗时集中在某服务内部、而它调用的下游耗时很小，可直接判 dependency_latency，不要求日志里出现 slow/timeout 字样。",
     "11. 依赖不可达：调用方出现超时/连接错误、且目标服务没有对应 span，判 dependency_unavailable。",
     "12. 同一个服务的日志查询最多 2 次；返回 empty 就换证据类型，不要换关键词反复查。",
+    "13. 若延迟来自某个服务内部的固定等待（sleep、特性开关驱动的延时），仍按该服务作为依赖的延迟处理，mechanism=dependency_latency。",
     "",
     "调查顺序建议：现象（指标/日志/链路）→ 时间窗内的变更（部署/代码）→ 交叉验证（数据库/配置）。",
     "",

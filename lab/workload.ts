@@ -12,8 +12,13 @@ const productIds = ["OLJCESPC7Z", "2ZYFJ3GM2N", "LS4PSXUNUM", "9SIQT8TOJO"];
 const deadline = Date.now() + seconds * 1_000;
 
 async function hit(path: string, init?: RequestInit): Promise<{ status: number; body: string }> {
-  const res = await fetch(frontend + path, { ...init, signal: AbortSignal.timeout(10_000) });
-  return { status: res.status, body: await res.text() };
+  try {
+    const res = await fetch(frontend + path, { ...init, signal: AbortSignal.timeout(30_000) });
+    return { status: res.status, body: await res.text() };
+  } catch (error) {
+    // 故障期请求超时是预期现象，计入统计而不是中断整个 profile
+    return { status: 0, body: (error as Error).message.slice(0, 120) };
+  }
 }
 
 function orderBody(userId: string, currency: string, country: string, city: string) {
