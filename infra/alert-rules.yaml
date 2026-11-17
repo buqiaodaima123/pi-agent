@@ -20,3 +20,20 @@ groups:
         annotations:
           summary: "frontend 5xx 比例超过 10%（3 分钟窗口）"
           description: "当前 5xx 比例 {{ $value | humanizePercentage }}，服务 frontend"
+
+  - name: piops-demo-latency
+    interval: 30s
+    rules:
+      - alert: DemoHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="frontend"}[3m]))
+          ) * 1000 > 500
+        for: 2m
+        labels:
+          severity: warning
+          service: frontend
+          environment: lab
+        annotations:
+          summary: "frontend P95 延迟超过 500ms（3 分钟窗口）"
+          description: "当前 P95 = {{ $value | humanize }}ms；实测正常值约 14ms，阈值取 500ms 以避免抖动误报。"

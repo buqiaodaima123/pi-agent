@@ -1,6 +1,8 @@
 global:
   resolve_timeout: 5m
 
+# 已知偏离（方案 §19 G1）：receiver URL 用 host.docker.internal:3000，而不是"本项目容器网络地址"。
+# 原因：API 目前运行在宿主机、未进 compose；G4 容器化后改为服务名 http://piops-api:3000。
 route:
   receiver: piops-api
   group_by: ["alertname", "service"]

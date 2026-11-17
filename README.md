@@ -82,6 +82,13 @@ tests/         unit（22）、integration（需 PG）
 3. mock 模式用 `@earendil-works/pi-ai/providers/faux`，**不得**作为真实模型能力验证。
 4. 集成测试在没有 `PIOPS_TEST_DATABASE_URL` 时输出 skipped，不使用内存 Map 冒充数据库。
 
+## 已知偏离（按方案记录）
+
+1. **Alertmanager receiver** 使用 `host.docker.internal:3000`，而非容器网络地址；API 未容器化，G4 时改为服务名。
+2. **指标间隔** 为 OTLP push 的约 60s（未改成 10s），告警窗口相应放宽到 3m/2m。
+3. **Docker Hub 拉取**改用镜像站 `docker.m.daocloud.io`（本机 Hub 拉取失败），ghcr/quay 保持原样。
+4. **product-catalog 内存**由 20M 提升到 256M（上游 20M 在 Windows 下会 CPU 99% 卡死）。
+
 ## 致谢与来源
 
 - [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo) 3.1.0（Apache-2.0）作为演练业务应用。
