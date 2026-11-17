@@ -33,7 +33,15 @@ export function createQueryMetricsTool(deps: { pool: pg.Pool; mapping: Telemetry
         assertInScope(params.service, deps.scope.allowedServices);
         assertWindow(params.start, params.end, deps.scope.window);
         const result = await queryMetric(deps.baseUrl, deps.mapping, params.metric as MetricTemplateId, params.service);
-        if (result.samples.length === 0) return toAgentResult(replyEmpty({ metric: params.metric, samples: [] }));
+        if (result.samples.length === 0) {
+          return toAgentResult(
+            replyEmpty({
+              metric: params.metric,
+              samples: [],
+              hint: "该模板在窗口内没有样本：gRPC 服务通常没有 http_* 指标，请改用 search_logs / find_traces，不要重复查询同一模板",
+            }),
+          );
+        }
         const value = result.samples[0]?.value ?? 0;
         const evidence = await saveEvidence(deps.pool, {
           runId: deps.scope.runId,

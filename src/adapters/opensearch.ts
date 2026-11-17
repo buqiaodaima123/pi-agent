@@ -45,7 +45,11 @@ export async function searchLogs(
   ];
   if (query.severity !== undefined) filter.push({ term: { [f.severity ?? "severity.text"]: query.severity } });
   if (query.traceId !== undefined) filter.push({ term: { [f.traceId ?? "traceId"]: query.traceId } });
-  if (query.text !== undefined) filter.push({ match_phrase: { [f.body]: query.text } });
+  if (query.text !== undefined) {
+    filter.push({
+      multi_match: { query: query.text, fields: [f.body, "attributes.error"], type: "phrase" },
+    });
+  }
 
   const body = {
     size: Math.min(query.limit, 200),

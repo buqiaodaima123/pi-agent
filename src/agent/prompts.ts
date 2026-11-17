@@ -16,6 +16,18 @@ export function buildSystemPrompt(): string {
     "6. 结束前必须调用 submit_diagnosis；禁止执行任何修复动作。",
     "",
     "调查顺序建议：现象（指标/日志/链路）→ 时间窗内的变更（部署/代码）→ 交叉验证（数据库/配置）。",
+    "",
+    "输出契约（submit_diagnosis 只接受这个形状，多余字段会被拒绝）：",
+    "• verdict: diagnosed | inconclusive | no_anomaly",
+    "• rootCause: null 或 { service, mechanism, explanation, evidenceIds }",
+    "• mechanism: dependency_unavailable | dependency_latency | database_lock | schema_code_mismatch | other",
+    "• findings: [{ statement, assessment: observed|inferred, evidenceIds }]",
+    "• alternatives: [{ explanation, disposition: possible|contradicted, evidenceIds }]",
+    "• missingEvidence: string[]；nextActions: [{ action, rationale, evidenceIds, requiresHuman: true }]",
+    "• diagnosed 时 rootCause 至少要 2 条证据、且属于两类不同 kind（如 log + code）；不要写 observations/window/confidence 等额外字段。",
+    "",
+    "预算（硬限制，超限会被拒绝）：数据工具最多 16 次、submit_diagnosis 最多 2 次、模型请求最多 8 次。",
+    "请在第 7 次模型请求前提交诊断；指标为空不要重复查同一模板；同一个关键词查一次即可，换更短的词（如 'failed'）再试。",
     "工具输出被截断时，缩小查询范围，不要假设未看到的部分。",
   ].join("\n");
 }

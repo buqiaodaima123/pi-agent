@@ -14,6 +14,7 @@ import { heartbeat } from "../queue/claim.js";
 import type { Diagnosis, DiagnosisContext } from "../domain/diagnosis.js";
 import type { IncidentInput } from "../domain/incident.js";
 import type { ClaimedRun } from "../queue/claim.js";
+import { RunBudget, BudgetExceededError } from "./budget.js";
 
 export interface RunnerDeps {
   readonly pool: pg.Pool;
@@ -43,6 +44,11 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   const repo = { ...defaultRepository(deps.rootDir), allowedPaths: entry.allowedCodePaths };
 
   let submitted: Diagnosis | null = null;
+  const budget = new RunBudget({
+    maxToolCalls: deps.budgets.run.maxToolCalls,
+    maxSubmissions: deps.budgets.run.reservedModelRequestsForResult,
+    maxModelRequests: deps.budgets.run.maxModelRequests,
+  });
   const tools = createToolRegistry({
     pool: deps.pool,
     businessPool,
@@ -67,8 +73,29 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     },
   });
 
+  // 预算守卫：超限直接以工具错误返回，让模型看到明确原因
+  const budgetedTools = tools.map((tool) => ({
+    ...tool,
+    execute: async (toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown) => {
+      try {
+        budget.consumeTool(tool.name);
+      } catch (error) {
+        const message = (error as Error).message;
+        return {
+          content: [{ type: "text" as const, text: message }],
+          details: { status: "error", error: { code: "BUDGET_EXCEEDED", message } },
+          isError: true,
+        };
+      }
+      return tool.execute(toolCallId, params, signal, onUpdate as never);
+    },
+  }));
+
   const modelRuntime = createModelRuntime(deps.config);
-  const agent = createTroubleshooterAgent({ modelRuntime, tools, systemPrompt: buildSystemPrompt() });
+  const agent = createTroubleshooterAgent({ modelRuntime, tools: budgetedTools, systemPrompt: buildSystemPrompt() });
+
+  const pendingTools = new Map<string, { name: string; args: unknown; startedAt: number }>();
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 
   const emitEvent = async (event: AgentEvent): Promise<void> => {
     const payload = sanitizeEvent(event);
@@ -80,6 +107,55 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   };
 
   const unsubscribe = agent.subscribe(async (event) => {
+    // 流式增量不落库（规格 §9.4 只保存公开的工具选择/输入输出/结论）
+    if (event.type === "message_update") return;
+
+    if (event.type === "turn_start") {
+      await emitEvent(event);
+      if (!budget.onTurnStart()) agent.abort();
+      return;
+    }
+    if (event.type === "tool_execution_start") {
+      pendingTools.set(event.toolCallId, { name: event.toolName, args: event.args, startedAt: Date.now() });
+      await emitEvent(event);
+      return;
+    }
+    if (event.type === "tool_execution_end") {
+      const pending = pendingTools.get(event.toolCallId);
+      const status = (event.result?.details as { status?: string } | undefined)?.status ?? (event.isError ? "error" : "ok");
+      const errorCode = (event.result?.details as { error?: { code?: string } } | undefined)?.error?.code ?? null;
+      await deps.pool.query(
+        `INSERT INTO tool_calls (run_id, attempt_id, provider_tool_call_id, name, args_json, status, duration_ms, result_bytes, error_code)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (run_id, provider_tool_call_id) DO NOTHING`,
+        [
+          run.runId,
+          run.attemptId,
+          event.toolCallId,
+          event.toolName,
+          JSON.stringify(pending?.args ?? {}),
+          status === "partial" || status === "empty" ? status : event.isError ? "error" : "ok",
+          event.durationMs ?? (pending === undefined ? null : Date.now() - pending.startedAt),
+          JSON.stringify(event.result ?? null).length,
+          errorCode,
+        ],
+      );
+      pendingTools.delete(event.toolCallId);
+      await emitEvent({ ...event, result: summarizeResult(event.result) } as AgentEvent);
+      return;
+    }
+    if (event.type === "message_end") {
+      const message = event.message as { role?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } } };
+      if (message.role === "assistant" && message.usage !== undefined) {
+        totals.input += message.usage.input ?? 0;
+        totals.output += message.usage.output ?? 0;
+        totals.cacheRead += message.usage.cacheRead ?? 0;
+        totals.cacheWrite += message.usage.cacheWrite ?? 0;
+        totals.cost += message.usage.cost?.total ?? 0;
+      }
+      await emitEvent(event);
+      return;
+    }
     await emitEvent(event);
   });
 
@@ -101,6 +177,7 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   }
 
   if (submitted === null) {
+    if (budget.exceeded) throw new Error("BUDGET_EXCEEDED: 模型请求超过上限 " + deps.budgets.run.maxModelRequests + " 次，且未提交有效诊断");
     throw new Error("OUTPUT_INVALID: 模型未提交结构化诊断（prompt " + PROMPT_VERSION + "）");
   }
 
@@ -109,12 +186,26 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     runId: run.runId,
     leaseToken: run.leaseToken,
     diagnosis: submitted,
-    usage: { destinationId: entry.notificationChatId ?? "default", promptVersion: PROMPT_VERSION, evidence: evidence.length },
+    usage: {
+      destinationId: entry.notificationChatId ?? "default",
+      promptVersion: PROMPT_VERSION,
+      evidence: evidence.length,
+      tokens: { ...totals },
+      budget: budget.snapshot(),
+    },
     validationVersion: "diagnosis-v1",
   });
 }
 
 /** 只保留公开字段，过滤 thinking/认证头（规格 §9.4）。 */
+/** 工具结果片段（截断、去掉原始日志/大对象）用于复盘与评测，不进入模型上下文。 */
+function summarizeResult(result: unknown): unknown {
+  const details = (result as { details?: unknown }).details;
+  const content = (result as { content?: Array<{ type?: string; text?: string }> }).content;
+  const text = Array.isArray(content) ? content.map((c) => c.text ?? "").join("\n").slice(0, 1500) : "";
+  return { status: (details as { status?: string } | undefined)?.status ?? null, text };
+}
+
 function sanitizeEvent(event: AgentEvent): Record<string, unknown> {
   const base: Record<string, unknown> = { type: event.type };
   if ("message" in event && event.message !== undefined) {
@@ -128,6 +219,12 @@ function sanitizeEvent(event: AgentEvent): Record<string, unknown> {
     const e = event as unknown as { toolName?: string; toolCallId?: string };
     base["toolName"] = e.toolName ?? null;
     base["toolCallId"] = e.toolCallId ?? null;
+  }
+  if (event.type === "tool_execution_end") {
+    const e = event as unknown as { isError?: boolean; durationMs?: number; result?: unknown };
+    base["isError"] = e.isError ?? false;
+    base["durationMs"] = e.durationMs ?? null;
+    base["result"] = e.result ?? null;
   }
   if (event.type === "agent_end") base["willRetry"] = (event as unknown as { willRetry?: boolean }).willRetry ?? false;
   return base;

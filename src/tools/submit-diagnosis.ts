@@ -19,7 +19,8 @@ export function createSubmitDiagnosisTool(deps: {
   return {
     name: "submit_diagnosis",
     label: "提交诊断结论",
-    description: "提交结构化诊断（JSON 字符串）。会校验 verdict/证据引用/服务与时间一致性；不合法时返回字段级错误。",
+    description:
+      "提交结构化诊断。draftJson 必须是 JSON 字符串，字段固定为：schemaVersion='1', verdict(diagnosed|inconclusive|no_anomaly), summary, affectedServices[], rootCause(null 或 {service,mechanism,explanation,evidenceIds}), findings[{statement,assessment:observed|inferred,evidenceIds}], alternatives[{explanation,disposition:possible|contradicted,evidenceIds}], missingEvidence[], nextActions[{action,rationale,evidenceIds,requiresHuman:true}]。mechanism 取值：dependency_unavailable|dependency_latency|database_lock|schema_code_mismatch|other。diagnosed 时 rootCause.evidenceIds 至少 2 条且覆盖两类不同 kind 的证据。不要添加 observations/window/confidence 等额外字段。",
     parameters: submitParameters,
     execute: async (_toolCallId, params: SubmitArgs) => {
       let parsed: unknown;
@@ -34,7 +35,8 @@ export function createSubmitDiagnosisTool(deps: {
         return toAgentResult(
           replyError(
             "INVALID_ARGUMENT",
-            "诊断未通过校验：" + result.issues.map((issue) => issue.path + " " + issue.message).join("; "),
+            "诊断未通过校验：" + result.issues.map((issue) => issue.path + " " + issue.message).join("; ") +
+              "。请按契约字段重新提交：verdict/rootCause/findings/alternatives/missingEvidence/nextActions，不要用 observations 等自定义字段。",
           ),
         );
       }
