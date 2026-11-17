@@ -131,8 +131,9 @@ function schemaHasDisplayName(): boolean {
   return out.trim() === "1";
 }
 
-function imageId(): string {
-  return run("docker", ["inspect", "--format", "{{.Id}}", "piops-demo-" + spec.service + "-1"]).trim();
+function imageId(tag: string): string {
+  // 以镜像 tag 为准取 ID；容器 .Image 可能是重建前的旧实例
+  return run("docker", ["image", "inspect", "--format", "{{.Id}}", tag]).trim();
 }
 
 function recordDeployment(sha: string, image: string, patchId: string | null): void {
@@ -146,7 +147,7 @@ function recordDeployment(sha: string, image: string, patchId: string | null): v
   const cfgPath = join(rootDir, "work/lab/deployment-" + caseId + ".json");
   mkdirSync(join(rootDir, "work/lab"), { recursive: true });
   writeFileSync(cfgPath, JSON.stringify(config, null, 2) + "\n", "utf8");
-  const out = run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(), "false", "@" + cfgPath]);
+  const out = run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(image), "false", "@" + cfgPath]);
   console.log("deployment: " + out.trim());
 }
 

@@ -29,7 +29,9 @@
     "incident:create": "node --import tsx scripts/incident-create.ts",
     "incident:show": "node --import tsx scripts/incident-show.ts",
     "api": "node --import tsx src/main.ts api",
-    "worker": "node --import tsx src/main.ts worker"
+    "worker": "node --import tsx src/main.ts worker",
+    "test:contract": "vitest run tests/contract",
+    "lab:collect-runtime": "node --import tsx lab/deployment-collector.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",

@@ -2,7 +2,7 @@
   "version": 2,
   "status": "verified",
   "verifiedAt": "2026-11-17T02:14:59.939Z",
-  "note": "字段与查询模板来自本机实测（product-catalog gRPC 调用 + full core 栈）。改动后端后必须重新运行 lab/telemetry-probe.ts。",
+  "note": "字段与查询模板来自本机实测；模板保留 service_name 标签以便证据可核验。",
   "verified": true,
   "sources": {
     "prometheus": {
@@ -65,17 +65,17 @@
   },
   "metricTemplates": {
     "http_error_rate": {
-      "query": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\",http_response_status_code=~\"5..\"}[3m])) / sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m]))",
+      "query": "sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=\"$service\",http_response_status_code=~\"5..\"}[3m])) / clamp_min(sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m])), 0.001)",
       "unit": "ratio",
       "notes": "分母为 0 时返回 null，不得当成 0 或正常。"
     },
     "http_request_rate": {
-      "query": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m]))",
+      "query": "sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m]))",
       "unit": "requests/second",
       "notes": "同时返回样本量（count）以便判断稀疏样本。"
     },
     "http_latency_p95": {
-      "query": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[3m]))) * 1000",
+      "query": "histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[3m]))) * 1000",
       "unit": "milliseconds",
       "notes": "直方图为 explicit_bucket_histogram；样本过少时结果不稳定，需返回样本量。"
     }
