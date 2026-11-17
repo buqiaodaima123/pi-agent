@@ -156,10 +156,15 @@ async function inject(): Promise<void> {
   run("docker", [...composeArgs([file]), "up", "-d", "--no-build", spec.service]);
   await waitFor(symptomPresent, 120_000, "症状出现（GetProduct 失败、ListProducts 正常）");
   recordDeployment(spec.sha, spec.image, spec.patchId);
-  const logs = await logEvidence(10);
+  // 遥测有摄取延迟（collector 批量 + 索引刷新），日志证据最多等 90s
+  let logs = await logEvidence(10);
+  if (logs.total === 0) {
+    await waitFor(async () => (await logEvidence(10)).total > 0, 90_000, "错误日志入库（42703）");
+    logs = await logEvidence(10);
+  }
   const schemaMissing = !schemaHasDisplayName();
   console.log(JSON.stringify({ injected: true, logHits: logs.total, logSample: logs.sample, schemaMissing }, null, 2));
-  if (logs.total === 0 || !schemaMissing) throw new Error("注入后的证据不完整");
+  if (logs.total === 0 || !schemaMissing) throw new Error("注入后的证据不完整：logs=" + logs.total + " schemaMissing=" + schemaMissing);
 }
 
 async function oracle(): Promise<void> {
