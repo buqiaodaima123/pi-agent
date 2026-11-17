@@ -1,38 +1,29 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { CASES, type CaseSpec } from "./cases.js";
 import { closeQuietly, getProduct, listProducts, productCatalog } from "./lib/demo-client.js";
 
 /**
- * 实验控制器（规格 §12–13）：注入、独立 oracle、恢复。
- * 只有它能操作 Docker/数据库；Agent 永远拿不到这些能力。
+ * 实验控制器（规格 §12–13）：prepare / inject / oracle / recover / status。
+ * 只有它能操作 Docker 与数据库；Agent 拿不到这些能力。
  */
 const rootDir = resolve(process.cwd());
 const composeDir = join(rootDir, "work/lab/compose");
 const envFile = join(rootDir, "work/lab/demo.env");
+const frontend = process.env["FRONTEND_URL"] ?? "http://127.0.0.1:8080";
 
-const CASES = {
-  D04: {
-    service: "product-catalog",
-    sha: "ebd7c04f7f681c734bec6c3a3c00c378f9fcc2b4",
-    image: "piops/demo-product-catalog:d04-ebd7c04",
-    baselineSha: "dedc0178918e260823323b8d95005a8cb924b007",
-    baselineImage: "ghcr.io/open-telemetry/demo:3.1.0-product-catalog",
-    patchId: "catalog_display_name",
-    productId: "OLJCESPC7Z",
-    expectMechanism: "schema_code_mismatch",
-    symptom: "商品详情返回 NOT_FOUND，日志包含 42703 缺列错误",
-  },
-} as const;
-
-type CaseId = keyof typeof CASES;
-const caseId = (process.argv.find((a) => a.startsWith("--case="))?.split("=")[1] ?? "D04") as CaseId;
+const caseId = process.argv.find((a) => a.startsWith("--case="))?.split("=")[1] ?? "D04";
 const action = process.argv[2] ?? "status";
-const spec = CASES[caseId];
-if (spec === undefined) {
-  console.error("未知案例：" + caseId);
-  process.exit(1);
-}
+
+const spec: CaseSpec = (() => {
+  const found = CASES[caseId];
+  if (found === undefined) {
+    console.error("未知案例：" + caseId + "（可用：" + Object.keys(CASES).join(", ") + "）");
+    process.exit(1);
+  }
+  return found;
+})();
 
 function composeArgs(extraFiles: string[] = []): string[] {
   const files = [
@@ -60,12 +51,6 @@ function run(cmd: string, args: string[], allowFail = false): string {
   return out;
 }
 
-function writeD04Override(): string {
-  const file = join(composeDir, "piops.d04.yaml");
-  writeFileSync(file, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + spec.image + "\n    pull_policy: never\n", "utf8");
-  return file;
-}
-
 async function waitFor(check: () => Promise<boolean>, timeoutMs: number, label: string): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -75,14 +60,27 @@ async function waitFor(check: () => Promise<boolean>, timeoutMs: number, label: 
   throw new Error("等待超时：" + label);
 }
 
+async function httpStatus(path: string): Promise<number> {
+  try {
+    const res = await fetch(frontend + path, { signal: AbortSignal.timeout(8_000) });
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+async function detailOk(): Promise<boolean> {
+  return (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200;
+}
+
 async function symptomPresent(): Promise<boolean> {
   const client = productCatalog();
   try {
     const products = await listProducts(client);
     if (products.length === 0) return false;
     try {
-      await getProduct(client, spec.productId);
-      return false; // 仍然正常，说明故障未生效
+      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
+      return false;
     } catch (error) {
       const message = (error as Error).message;
       return message.includes("NOT_FOUND") || message.includes("Internal");
@@ -101,7 +99,7 @@ async function logEvidence(minutes: number): Promise<{ total: number; sample: un
     query: {
       bool: {
         filter: [
-          { term: { "resource.service.name.keyword": "product-catalog" } },
+          { term: { "resource.service.name.keyword": spec.service } },
           { range: { "@timestamp": { gte: "now-" + minutes + "m" } } },
           { match_phrase: { "attributes.error": "42703" } },
         ],
@@ -132,32 +130,49 @@ function schemaHasDisplayName(): boolean {
 }
 
 function imageId(tag: string): string {
-  // 以镜像 tag 为准取 ID；容器 .Image 可能是重建前的旧实例
   return run("docker", ["image", "inspect", "--format", "{{.Id}}", tag]).trim();
 }
 
 function recordDeployment(sha: string, image: string, patchId: string | null): void {
-  const config = {
-    buildContextHash: "worktree-d04",
-    patchId,
-    imageTag: image,
-    baseSha: spec.baselineSha,
-    migrationApplied: false,
-  };
   const cfgPath = join(rootDir, "work/lab/deployment-" + caseId + ".json");
   mkdirSync(join(rootDir, "work/lab"), { recursive: true });
-  writeFileSync(cfgPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({ buildContextHash: "worktree-d04", patchId, imageTag: image, baseSha: spec.baselineSha, migrationApplied: false }, null, 2) + "\n",
+    "utf8",
+  );
   const out = run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(image), "false", "@" + cfgPath]);
   console.log("deployment: " + out.trim());
 }
 
+async function prepare(): Promise<void> {
+  if (spec.kind === "fault") {
+    await inject();
+    return;
+  }
+  console.log("[prepare] " + caseId + "：切回基线镜像并生成正常流量");
+  run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
+  await waitFor(detailOk, 120_000, "基线请求恢复 200");
+  recordDeployment(spec.baselineSha, spec.baselineImage, null);
+  run("node", ["--import", "tsx", "lab/workload.ts", spec.workload ?? "normal", "25"]);
+  // 正常案例要求“分析窗口内没有上一场故障的残留错误”，否则数据脏了，判模型错是不公平的
+  await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703 残留错误");
+  console.log(JSON.stringify({ prepared: true, case: caseId, baselineSha: spec.baselineSha, workload: spec.workload ?? "normal", cleanWindowMinutes: 3 }, null, 2));
+}
+
 async function inject(): Promise<void> {
-  console.log("[inject] " + caseId + " → " + spec.image);
-  const file = writeD04Override();
-  run("docker", [...composeArgs([file]), "up", "-d", "--no-build", spec.service]);
-  await waitFor(symptomPresent, 120_000, "症状出现（GetProduct 失败、ListProducts 正常）");
-  recordDeployment(spec.sha, spec.image, spec.patchId);
-  // 遥测有摄取延迟（collector 批量 + 索引刷新），日志证据最多等 90s
+  if (spec.kind !== "fault") throw new Error(caseId + " 不是故障案例，请用 prepare");
+  const patchImage = spec.patchImage;
+  const patchSha = spec.patchSha;
+  if (patchImage === undefined || patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
+
+  console.log("[inject] " + caseId + " → " + patchImage);
+  const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
+  writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + patchImage + "\n    pull_policy: never\n", "utf8");
+  run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
+  await waitFor(symptomPresent, 120_000, "症状出现（详情失败、列表正常）");
+  recordDeployment(patchSha, patchImage, spec.patchId ?? null);
+
   let logs = await logEvidence(10);
   if (logs.total === 0) {
     await waitFor(async () => (await logEvidence(10)).total > 0, 90_000, "错误日志入库（42703）");
@@ -170,26 +185,33 @@ async function inject(): Promise<void> {
 
 async function oracle(): Promise<void> {
   const checks: Array<{ name: string; ok: boolean; detail: unknown }> = [];
-  const client = productCatalog();
-  try {
-    const products = await listProducts(client);
-    checks.push({ name: "list_products_ok", ok: products.length > 0, detail: products.length });
-    let getFailed = false;
+
+  if (spec.kind === "normal") {
+    checks.push({ name: "detail_200", ok: (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, detail: "GET /api/products/{id}" });
+    checks.push({ name: "list_200", ok: (await httpStatus("/api/products")) === 200, detail: "GET /api/products" });
+    const logs = await logEvidence(15);
+    checks.push({ name: "no_42703_in_window", ok: logs.total === 0, detail: logs.total });
+  } else {
+    const client = productCatalog();
     try {
-      await getProduct(client, spec.productId);
-    } catch (error) {
-      getFailed = true;
-      checks.push({ name: "get_product_fails", ok: true, detail: (error as Error).message });
+      const products = await listProducts(client);
+      checks.push({ name: "list_products_ok", ok: products.length > 0, detail: products.length });
+      try {
+        await getProduct(client, spec.productId ?? "OLJCESPC7Z");
+        checks.push({ name: "get_product_fails", ok: false, detail: "GetProduct 仍然成功" });
+      } catch (error) {
+        checks.push({ name: "get_product_fails", ok: true, detail: (error as Error).message });
+      }
+    } finally {
+      closeQuietly(client);
     }
-    if (!getFailed) checks.push({ name: "get_product_fails", ok: false, detail: "GetProduct 仍然成功" });
-  } finally {
-    closeQuietly(client);
+    const logs = await logEvidence(15);
+    checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
+    checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
   }
-  const logs = await logEvidence(15);
-  checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
-  checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
+
   const failed = checks.filter((c) => !c.ok);
-  console.log(JSON.stringify({ case: caseId, checks, ok: failed.length === 0 }, null, 2));
+  console.log(JSON.stringify({ case: caseId, kind: spec.kind, checks, ok: failed.length === 0 }, null, 2));
   if (failed.length > 0) process.exitCode = 1;
 }
 
@@ -199,14 +221,14 @@ async function recover(): Promise<void> {
   await waitFor(async () => {
     const client = productCatalog();
     try {
-      await getProduct(client, spec.productId);
+      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
       return true;
     } catch {
       return false;
     } finally {
       closeQuietly(client);
     }
-  }, 120_000, "恢复后 GetProduct 成功");
+  }, 120_000, "恢复后详情请求成功");
   run(
     "docker",
     ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"],
@@ -222,17 +244,20 @@ async function status(): Promise<void> {
     const products = await listProducts(client);
     let detail = "ok";
     try {
-      await getProduct(client, spec.productId);
+      await getProduct(client, spec.productId ?? "OLJCESPC7Z");
     } catch (error) {
       detail = (error as Error).message;
     }
-    console.log(JSON.stringify({ case: caseId, products: products.length, getProduct: detail, displayNameColumn: schemaHasDisplayName() }, null, 2));
+    console.log(JSON.stringify({ case: caseId, kind: spec.kind, products: products.length, getProduct: detail, displayNameColumn: schemaHasDisplayName() }, null, 2));
   } finally {
     closeQuietly(client);
   }
 }
 
 switch (action) {
+  case "prepare":
+    await prepare();
+    break;
   case "inject":
     await inject();
     break;
@@ -246,6 +271,6 @@ switch (action) {
     await status();
     break;
   default:
-    console.error("用法: controller.ts <inject|oracle|recover|status> [--case=D04]");
+    console.error("用法: controller.ts <prepare|inject|oracle|recover|status> [--case=D04|D06]");
     process.exit(1);
 }

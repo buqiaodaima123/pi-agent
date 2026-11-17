@@ -82,6 +82,32 @@ tests/         unit（22）、integration（需 PG）
 3. mock 模式用 `@earendil-works/pi-ai/providers/faux`，**不得**作为真实模型能力验证。
 4. 集成测试在没有 `PIOPS_TEST_DATABASE_URL` 时输出 skipped，不使用内存 Map 冒充数据库。
 
+## 一页纸术语表（给不熟悉运维的读者）
+
+把系统想成一个夜班工厂：
+
+| 现实里的东西 | 工厂比喻 | 本项目里的名字 |
+|---|---|---|
+| 告警 | 火警铃 | Alertmanager / Prometheus 规则 |
+| 指标 | 电表（一段时间一个数） | Prometheus（OTLP 推送） |
+| 日志 | 监控录像里的文字记录 | OpenSearch，索引 `otel-logs-*` |
+| 调用链 | 行车记录仪（一次请求经过哪些服务） | Jaeger（base_path `/jaeger/ui`） |
+| 部署记录 | 施工记录（谁在什么时候改了什么） | 本应用 `deployments` 表 |
+| 代码 | 施工图纸 | git 仓库 + 具体 revision |
+| 数据库结构 | 仓库货架标签 | 业务库 `catalog.products` |
+| Agent | 只许看、不许碰的夜班工程师 | Pi Agent + 9 个只读工具 |
+| 一次排查 | 工程师写一份事故报告 | `analysis_runs` + `diagnoses` |
+| 证据 | 报告里引用的录像时间点 | `evidence` 表（程序生成 ID） |
+| 考试 | 故意制造故障看他判断得准不准 | D01–D08 开发案例 / T01–T12 保留案例 |
+| 标准答案 | 考卷答案 | `gold`（案例配置里，Agent 看不到） |
+| 教练示范动作 | 固定按 1→2→3 查 | SOP 基线（`bench/methods/sop.ts`） |
+
+三个最容易混淆的词：
+
+- **指标 / 日志 / 链路** 是三种不同角度的证据：电表看趋势、录像看原话、行车记录仪看请求路径。
+- **诊断结论** 只有三种：`diagnosed`（找到根因）、`inconclusive`（证据不够）、`no_anomaly`（其实没坏）。"其实没坏"比"找到根因"更难，因为模型天生爱编答案。
+- **SOP 基线** 不是另一个 AI，而是"同一个 AI + 固定查询顺序"，用来证明"让模型自由决定查什么"到底有没有用。
+
 ## 已知偏离（按方案记录）
 
 1. **Alertmanager receiver** 使用 `host.docker.internal:3000`，而非容器网络地址；API 未容器化，G4 时改为服务名。

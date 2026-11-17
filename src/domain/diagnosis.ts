@@ -236,7 +236,16 @@ export function validateDiagnosis(raw: unknown, context: DiagnosisContext): Diag
     const positive = [...referenced]
       .map((id) => byId.get(id))
       .filter((item): item is Evidence => item !== undefined)
-      .filter((item) => item.temporalScope === "incident_window" && (item.kind === "metric" || item.kind === "trace"));
+      .filter((item) => item.temporalScope === "incident_window")
+      .filter((item) => {
+        if (item.kind === "metric" || item.kind === "trace") return true;
+        // 日志也可以证明“当前正常”，但必须包含非 ERROR 的成功样本
+        if (item.kind === "log") {
+          const hits = (item.facts as { hits?: Array<{ severity?: string | null }> } | null)?.hits ?? [];
+          return hits.some((hit) => hit.severity !== "ERROR");
+        }
+        return false;
+      });
     if (positive.length === 0) {
       issues.push({ path: "/verdict", keyword: "evidence", message: "no_anomaly 必须引用本次窗口内的正向指标或链路证据；没有日志不等于正常" });
     }

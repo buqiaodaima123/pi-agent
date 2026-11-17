@@ -31,7 +31,8 @@
     "api": "node --import tsx src/main.ts api",
     "worker": "node --import tsx src/main.ts worker",
     "test:contract": "vitest run tests/contract",
-    "lab:collect-runtime": "node --import tsx lab/deployment-collector.ts"
+    "lab:collect-runtime": "node --import tsx lab/deployment-collector.ts",
+    "case:run": "node --import tsx scripts/run-case.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
