@@ -236,6 +236,7 @@ export interface TelemetryMapping {
         readonly severity: string | null;
         readonly body: string | null;
         readonly traceId: string | null;
+        readonly spanId?: string | null;
       };
     };
     readonly jaeger: { readonly baseUrlEnv: string };

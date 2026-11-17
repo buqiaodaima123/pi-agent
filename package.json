@@ -24,7 +24,10 @@
     "lab:recover": "node --import tsx lab/controller.ts recover",
     "lab:oracle": "node --import tsx lab/controller.ts oracle",
     "lab:verify": "node --import tsx lab/verify.ts",
-    "lab:workload": "node --import tsx lab/workload.ts"
+    "lab:workload": "node --import tsx lab/workload.ts",
+    "tools:probe": "node --import tsx scripts/tools-probe.ts",
+    "incident:create": "node --import tsx scripts/incident-create.ts",
+    "incident:show": "node --import tsx scripts/incident-show.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",

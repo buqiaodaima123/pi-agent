@@ -14,6 +14,8 @@ services:
     ports: ["127.0.0.1:${JAEGER_UI_PORT}:${JAEGER_UI_PORT}"]
   opensearch:
     ports: ["127.0.0.1:9200:9200"]
+  astronomy-db:
+    ports: ["127.0.0.1:5433:5432"]
   prometheus:
     command:
       - --web.console.templates=/etc/prometheus/consoles
@@ -29,7 +31,7 @@ services:
       - ../../infra/prometheus-config.yaml:/etc/prometheus/piops-prometheus.yaml:ro
       - ../../infra/alert-rules.yaml:/etc/prometheus/alert-rules.yaml:ro
 
-# 上游 compose 把默认网络写死为 opentelemetry-demo；这里改成项目内唯一名字，避免与其他 Demo 部署撞车（规格 §3.3.4 的项目隔离）
+# 上游 compose 把默认网络写死为 opentelemetry-demo；改成项目内唯一名字（规格 §3.3.4）
 networks:
   default:
     name: piops-demo-net
