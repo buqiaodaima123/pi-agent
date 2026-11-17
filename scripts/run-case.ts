@@ -15,6 +15,10 @@ try {
 } catch {
   /* 使用进程环境变量 */
 }
+// 案例运行属于隔离测试进程：开启 benchmark 模式（仅影响 benchmark 来源的事件）
+if (CASES[process.argv[process.argv.indexOf("--case") + 1] ?? ""]?.unavailableTools !== undefined) {
+  process.env["BENCHMARK_MODE"] = "true";
+}
 
 const args = process.argv.slice(2);
 const caseId = (args[args.indexOf("--case") + 1] ?? "D06").trim();
@@ -51,10 +55,24 @@ const input: IncidentInput = {
     start: new Date(now.getTime() - (spec.kind === "normal" ? 3 : 10) * 60_000).toISOString(),
     end: now.toISOString(),
   },
-  labels: { case: caseId, benchmark: "true" },
+  labels: {
+    case: caseId,
+    benchmark: "true",
+    ...(spec.unavailableTools === undefined ? {} : { benchmark_unavailable: spec.unavailableTools.join(",") }),
+  },
   traceIds: [],
 };
 const pool = createPool({ connectionString: config.databaseUrl, maxConnections: 2 });
+// 本地环境偶发 ENOBUFS（Windows 套接字缓冲耗尽）时先热身重试
+for (let attempt = 1; attempt <= 5; attempt += 1) {
+  try {
+    await pool.query("select 1");
+    break;
+  } catch (error) {
+    if (attempt === 5) throw error;
+    await new Promise((r) => setTimeout(r, 1_500 * attempt));
+  }
+}
 const ingested = await ingestIncident(pool, input, {
   method: "agent",
   modelConfig: { provider: config.llm.provider, model: config.llm.modelId || "unset" },

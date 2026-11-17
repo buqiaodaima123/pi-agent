@@ -219,6 +219,15 @@ export function validateDiagnosis(raw: unknown, context: DiagnosisContext): Diag
       if (kinds.size < 2) {
         issues.push({ path: "/rootCause/evidenceIds", keyword: "complementary", message: "根因需要两类互补证据，当前只有：" + [...kinds].join(",") });
       }
+      const runtimeKinds = ["metric", "log", "trace", "database"] as const;
+      const hasRuntime = [...kinds].some((kind) => (runtimeKinds as readonly string[]).includes(kind));
+      if (!hasRuntime) {
+        issues.push({
+          path: "/rootCause/evidenceIds",
+          keyword: "runtime",
+          message: "根因缺少数运行证据（metric/log/trace/database）：仅凭部署记录和代码无法确定根因，请改判 inconclusive",
+        });
+      }
     }
     if (diagnosis.findings.length === 0) {
       issues.push({ path: "/findings", keyword: "minItems", message: "diagnosed 至少需要一条 finding" });

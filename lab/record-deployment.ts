@@ -24,8 +24,24 @@ const config =
       ? (JSON.parse(readFileSync(configRaw.slice(1), "utf8")) as Record<string, unknown>)
       : (JSON.parse(configRaw) as Record<string, unknown>);
 
-const pool = new pg.Pool({ connectionString: process.env["DATABASE_URL"] });
-const client = await pool.connect();
+const pool = new pg.Pool({ connectionString: process.env["DATABASE_URL"], connectionTimeoutMillis: 5_000 });
+
+async function connectWithRetry(): Promise<import("pg").PoolClient> {
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await pool.connect();
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: string }).code;
+      if (code !== "ENOBUFS" && code !== "ECONNRESET" && code !== "ECONNREFUSED") break;
+      await new Promise((r) => setTimeout(r, 1_500 * attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+const client = await connectWithRetry();
 try {
   await client.query("BEGIN");
   const previous = await client.query<{ id: string }>(

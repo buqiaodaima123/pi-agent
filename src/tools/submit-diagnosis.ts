@@ -20,7 +20,7 @@ export function createSubmitDiagnosisTool(deps: {
     name: "submit_diagnosis",
     label: "提交诊断结论",
     description:
-      "提交结构化诊断。draftJson 必须是 JSON 字符串，字段固定为：schemaVersion='1', verdict(diagnosed|inconclusive|no_anomaly), summary, affectedServices[], rootCause(null 或 {service,mechanism,explanation,evidenceIds}), findings[{statement,assessment:observed|inferred,evidenceIds}], alternatives[{explanation,disposition:possible|contradicted,evidenceIds}], missingEvidence[], nextActions[{action,rationale,evidenceIds,requiresHuman:true}]。mechanism 取值：dependency_unavailable|dependency_latency|database_lock|schema_code_mismatch|other。diagnosed 时 rootCause.evidenceIds 至少 2 条且覆盖两类不同 kind 的证据。不要添加 observations/window/confidence 等额外字段。",
+      "提交结构化诊断。draftJson 必须是 JSON 字符串，字段固定为：schemaVersion='1', verdict(diagnosed|inconclusive|no_anomaly), summary, affectedServices[], rootCause(null 或 {service,mechanism,explanation,evidenceIds}), findings[{statement,assessment:observed|inferred,evidenceIds}], alternatives[{explanation,disposition:possible|contradicted,evidenceIds}], missingEvidence[], nextActions[{action,rationale,evidenceIds,requiresHuman:true}]。mechanism 取值：dependency_unavailable|dependency_latency|database_lock|schema_code_mismatch|other。diagnosed 时 rootCause.evidenceIds 至少 2 条、覆盖两类不同 kind，且至少 1 条是运行时证据（log/metric/trace/database）；只有 deployment+code 时请判 inconclusive。不要添加 observations/window/confidence 等额外字段。",
     parameters: submitParameters,
     execute: async (_toolCallId, params: SubmitArgs) => {
       let parsed: unknown;

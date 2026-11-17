@@ -91,10 +91,30 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     },
   }));
 
+  // 仅 benchmark + BENCHMARK_MODE 生效：模拟指定数据源不可用（规格 §12.3），真实告警不受影响
+  const labels = input.labels as Record<string, string>;
+  const degraded = new Set(
+    input.source === "benchmark" && deps.config.benchmarkMode
+      ? (labels["benchmark_unavailable"] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+      : [],
+  );
+  const guardedTools = budgetedTools.map((tool) => {
+    if (!degraded.has(tool.name)) return tool;
+    return {
+      ...tool,
+      execute: async () => ({
+        content: [{ type: "text" as const, text: "DATA_NOT_READY: 本案例中该数据源不可用（benchmark 模拟），请基于其他证据或给出 inconclusive。" }],
+        details: { status: "error", error: { code: "DATA_NOT_READY", message: "benchmark 模拟数据源不可用" } },
+        isError: true,
+      }),
+    };
+  });
+
   const modelRuntime = createModelRuntime(deps.config);
-  const agent = createTroubleshooterAgent({ modelRuntime, tools: budgetedTools, systemPrompt: buildSystemPrompt() });
+  const agent = createTroubleshooterAgent({ modelRuntime, tools: guardedTools, systemPrompt: buildSystemPrompt() });
 
   const pendingTools = new Map<string, { name: string; args: unknown; startedAt: number }>();
+  let lastModelError: string | null = null;
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 
   const emitEvent = async (event: AgentEvent): Promise<void> => {
@@ -145,7 +165,15 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
       return;
     }
     if (event.type === "message_end") {
-      const message = event.message as { role?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } } };
+      const message = event.message as {
+        role?: string;
+        stopReason?: string;
+        errorMessage?: string;
+        usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
+      };
+      if (message.role === "assistant" && message.stopReason === "error") {
+        lastModelError = message.errorMessage ?? "unknown model error";
+      }
       if (message.role === "assistant" && message.usage !== undefined) {
         totals.input += message.usage.input ?? 0;
         totals.output += message.usage.output ?? 0;
@@ -169,16 +197,35 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
 
   try {
     await agent.prompt(buildUserPrompt(input));
+
+    // 规格 §10.4：模型调用本身失败（429/网络/5xx）允许有限重试一次；订阅保持开启以捕获错误
+    if (submitted === null && lastModelError !== null && !budget.exceeded) {
+      console.error("[runner] model error, retrying once: " + lastModelError);
+      lastModelError = null;
+      await sleep(2_000);
+      await agent.prompt(buildUserPrompt(input));
+    }
+    if (submitted === null && lastModelError !== null) {
+      throw new Error("MODEL_ERROR: " + lastModelError);
+    }
+
+    // 规格 §9.2：只输出自然语言时给一次受预算限制的修正机会
+    if (submitted === null && !budget.exceeded) {
+      await agent.prompt(
+        "你还没有调用 submit_diagnosis。现在立即提交结构化诊断；如果证据不足以定位，就用 verdict=inconclusive，并在 missingEvidence 里写明缺哪些数据。不要再调用其他工具。",
+      );
+    }
+
+    if (submitted === null) {
+      if (lastModelError !== null) throw new Error("MODEL_ERROR: " + lastModelError);
+      if (budget.exceeded) throw new Error("BUDGET_EXCEEDED: 模型请求超过上限 " + deps.budgets.run.maxModelRequests + " 次，且未提交有效诊断");
+      throw new Error("OUTPUT_INVALID: 模型未提交结构化诊断（prompt " + PROMPT_VERSION + "）");
+    }
   } finally {
     clearInterval(heartbeatTimer);
     clearTimeout(deadline);
     unsubscribe();
     if (businessPool !== null) await businessPool.end();
-  }
-
-  if (submitted === null) {
-    if (budget.exceeded) throw new Error("BUDGET_EXCEEDED: 模型请求超过上限 " + deps.budgets.run.maxModelRequests + " 次，且未提交有效诊断");
-    throw new Error("OUTPUT_INVALID: 模型未提交结构化诊断（prompt " + PROMPT_VERSION + "）");
   }
 
   const evidence = await loadAllEvidence(deps.pool, run.runId);
@@ -199,6 +246,10 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
 
 /** 只保留公开字段，过滤 thinking/认证头（规格 §9.4）。 */
 /** 工具结果片段（截断、去掉原始日志/大对象）用于复盘与评测，不进入模型上下文。 */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
 function summarizeResult(result: unknown): unknown {
   const details = (result as { details?: unknown }).details;
   const content = (result as { content?: Array<{ type?: string; text?: string }> }).content;
@@ -211,6 +262,9 @@ function sanitizeEvent(event: AgentEvent): Record<string, unknown> {
   if ("message" in event && event.message !== undefined) {
     const message = event.message as { role?: string; content?: unknown };
     base["role"] = message.role ?? null;
+    const meta = message as { stopReason?: string; errorMessage?: string };
+    if (meta.stopReason !== undefined) base["stopReason"] = meta.stopReason;
+    if (meta.errorMessage !== undefined) base["errorMessage"] = meta.errorMessage.slice(0, 300);
     base["contentTypes"] = Array.isArray(message.content)
       ? message.content.map((c) => (typeof c === "object" && c !== null ? (c as { type?: string }).type ?? "unknown" : typeof c))
       : [];

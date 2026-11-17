@@ -114,6 +114,15 @@ tests/         unit（22）、integration（需 PG）
 2. **指标间隔** 为 OTLP push 的约 60s（未改成 10s），告警窗口相应放宽到 3m/2m。
 3. **Docker Hub 拉取**改用镜像站 `docker.m.daocloud.io`（本机 Hub 拉取失败），ghcr/quay 保持原样。
 4. **product-catalog 内存**由 20M 提升到 256M（上游 20M 在 Windows 下会 CPU 99% 卡死）。
+5. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
+
+## G3 案例进度
+
+| 案例 | 类型 | 状态 |
+|---|---|---|
+| D04 | 代码/库结构不匹配 | ✅ 真实模型诊断为 `schema_code_mismatch` |
+| D06 | 正常（没坏） | ✅ 判 `no_anomaly` |
+| D07 | 故障但日志/链路/DB 不可读 | ✅ 判 `inconclusive` |
 
 ## 致谢与来源
 

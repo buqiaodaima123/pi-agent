@@ -105,6 +105,12 @@ describe("diagnosis 校验", () => {
     expect(withMetric.ok).toBe(true);
   });
 
+  it("只有 deployment + code 证据时拒绝（缺运行时证据）", () => {
+    const result = validateDiagnosis(baseDiagnosis(), ctx([evidence("e1", "deployment"), evidence("e2", "code")]));
+    expect(result.ok).toBe(false);
+    expect(result.issues.some((issue) => issue.keyword === "runtime")).toBe(true);
+  });
+
   it("证据服务越界时拒绝", () => {
     const result = validateDiagnosis(baseDiagnosis(), ctx([evidence("e1", "log", "payment"), evidence("e2", "database")]));
     expect(result.ok).toBe(false);
