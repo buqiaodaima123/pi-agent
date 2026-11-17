@@ -189,6 +189,8 @@ async function inject(): Promise<void> {
   const patchSha = spec.patchSha;
   if (patchImage === undefined || patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
   console.log("[inject] " + caseId + " → " + patchImage);
+  // 先把 schema 恢复成基线（去掉可能残留的 display_name），否则补丁版本不会报错
+  run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
   const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
   writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + patchImage + "\n    pull_policy: never\n", "utf8");
   run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);

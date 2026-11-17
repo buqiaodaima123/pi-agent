@@ -4,6 +4,9 @@ import { CASES } from "../lab/cases.js";
 import { loadAppConfig, loadServices } from "../src/config.js";
 import { createPool } from "../src/storage/db.js";
 import { ingestIncident } from "../src/storage/ingest.js";
+import { claimNextRun } from "../src/queue/claim.js";
+import { runSop } from "../bench/methods/sop.js";
+import { loadBudgets, loadTelemetryMapping } from "../src/config.js";
 import type { IncidentInput } from "../src/domain/incident.js";
 
 /**
@@ -22,6 +25,8 @@ if (CASES[process.argv[process.argv.indexOf("--case") + 1] ?? ""]?.unavailableTo
 
 const args = process.argv.slice(2);
 const caseId = (args[args.indexOf("--case") + 1] ?? "D06").trim();
+const methodIndex = args.indexOf("--method");
+const method = methodIndex >= 0 ? (args[methodIndex + 1] ?? "agent") : "agent";
 const spec = CASES[caseId];
 if (spec === undefined) {
   console.error("未知案例：" + caseId);
@@ -71,7 +76,7 @@ for (let attempt = 1; attempt <= 5; attempt += 1) {
   }
 }
 const ingested = await ingestIncident(pool, input, {
-  method: "agent",
+  method,
   modelConfig: { provider: config.llm.provider, model: config.llm.modelId || "unset" },
   configHash: "run-case",
   promptHash: "run-case",
@@ -79,6 +84,21 @@ const ingested = await ingestIncident(pool, input, {
 });
 if (ingested.runId === null) throw new Error("未创建 run");
 console.log("incident=" + ingested.incidentId + " run=" + ingested.runId);
+
+if (method === "sop") {
+  console.log("== SOP 基线：固定顺序取证 ==");
+  const claimed = await claimNextRun(pool, { workerId: "sop-runner", leaseSeconds: 60, deadlineSeconds: 180, maxAttempts: 2 });
+  if (claimed === null) throw new Error("领取任务失败");
+  try {
+    await runSop(
+      { pool, config, services, budgets: loadBudgets(resolve(process.cwd())), mapping: loadTelemetryMapping(resolve(process.cwd())), rootDir: resolve(process.cwd()) },
+      claimed,
+    );
+  } catch (error) {
+    await pool.query("UPDATE analysis_runs SET status='failed', finished_at=now(), error_code=$3, lease_token=NULL WHERE id=$1 AND lease_token=$2", [claimed.runId, claimed.leaseToken, (error as Error).message.slice(0, 120)]);
+    console.error("SOP 失败：" + (error as Error).message);
+  }
+}
 
 console.log("== 3/4 等待 Agent 完成 ==");
 const deadline = Date.now() + 6 * 60_000;
