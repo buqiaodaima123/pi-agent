@@ -2,12 +2,13 @@ import { Agent, type AgentTool, type StreamFn } from "@earendil-works/pi-agent-c
 import { createModels, type Model } from "@earendil-works/pi-ai";
 import { createFauxCore } from "@earendil-works/pi-ai/providers/faux";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import type { AppConfig } from "../config.js";
 
 export interface ModelRuntime {
   readonly model: Model<string>;
   readonly streamFn: StreamFn;
-  readonly kind: "faux" | "anthropic";
+  readonly kind: "faux" | "anthropic" | "deepseek";
 }
 
 /**
@@ -25,12 +26,21 @@ export function createModelRuntime(config: AppConfig): ModelRuntime {
   }
 
   const models = createModels();
-  models.setProvider(anthropicProvider());
+  switch (config.llm.provider) {
+    case "anthropic":
+      models.setProvider(anthropicProvider());
+      break;
+    case "deepseek":
+      models.setProvider(deepseekProvider());
+      break;
+    default:
+      throw new Error("unsupported LLM_PROVIDER: " + config.llm.provider);
+  }
   const model = models.getModel(config.llm.provider, config.llm.modelId);
   if (model === undefined) {
     throw new Error("Configured model is not available: " + config.llm.provider + "/" + config.llm.modelId);
   }
-  return { model, streamFn: (m, c, o) => models.streamSimple(m, c, o), kind: "anthropic" };
+  return { model, streamFn: (m, c, o) => models.streamSimple(m, c, o), kind: config.llm.provider === "deepseek" ? "deepseek" : "anthropic" };
 }
 
 export interface CreateTroubleshooterArgs {

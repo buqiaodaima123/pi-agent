@@ -72,6 +72,20 @@ export interface ServicesConfig {
   readonly services: readonly ServiceEntry[];
 }
 
+/** provider → 凭证环境变量（新增 provider 时在此登记）。 */
+export function providerApiKeyEnv(provider: string): string | null {
+  switch (provider) {
+    case "anthropic":
+      return "ANTHROPIC_API_KEY";
+    case "deepseek":
+      return "DEEPSEEK_API_KEY";
+    case "openai":
+      return "OPENAI_API_KEY";
+    default:
+      return null;
+  }
+}
+
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value === undefined || value === "" ? undefined : value;
@@ -102,13 +116,13 @@ export function loadAppConfig(): AppConfig {
   const llmMode = oneOf(env("LLM_MODE") ?? "mock", ["mock", "live"] as const, "LLM_MODE");
   const provider = env("LLM_PROVIDER") ?? "anthropic";
   const modelId = env("LLM_MODEL") ?? "";
-  const apiKeyPresent = env("ANTHROPIC_API_KEY") !== undefined;
+  const apiKeyEnv = providerApiKeyEnv(provider);
+  const apiKeyPresent = apiKeyEnv === null ? false : env(apiKeyEnv) !== undefined;
 
   if (llmMode === "live") {
     if (modelId === "") throw new ConfigError("LLM_MODE=live requires LLM_MODEL");
-    if (!apiKeyPresent && provider === "anthropic") {
-      throw new ConfigError("LLM_MODE=live requires ANTHROPIC_API_KEY for provider anthropic");
-    }
+    if (apiKeyEnv === null) throw new ConfigError("unsupported LLM_PROVIDER: " + provider);
+    if (!apiKeyPresent) throw new ConfigError("LLM_MODE=live requires " + apiKeyEnv + " for provider " + provider);
   }
 
   const feishuEnabled = (env("FEISHU_ENABLED") ?? "false") === "true";
