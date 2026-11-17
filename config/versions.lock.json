@@ -1,11 +1,13 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-16T14:23:52.854Z",
+  "generatedAt": "2026-11-17T02:15:10.266Z",
   "node": "v24.19.0",
   "packages": {
     "@earendil-works/pi-agent-core": "1.5.2",
     "@earendil-works/pi-ai": "1.5.2",
     "@earendil-works/pi-schema": "1.5.2",
+    "@grpc/grpc-js": "^1.14.0",
+    "@grpc/proto-loader": "^0.8.0",
     "@larksuiteoapi/node-sdk": "1.76.0",
     "fastify": "5.12.8",
     "pg": "8.23.1",
@@ -25,14 +27,14 @@
     "commit": "b4afdddf44e059c67ccf5097e5317d913521b470"
   },
   "workspace": {
-    "head": "79773624510e2c9017c3c7cc6a150fe4afda2faa",
+    "head": "43db1b1f1434c90b58a712dc73b0f007b04bc53a",
     "dirty": true
   },
   "configHashes": {
-    "package.json": "0cd67aadd1f693a9ac65f7298016dfdc4727385c4921165ffbfd5b14c89fc141",
+    "package.json": "20dee2eb53638e18dbab680e6e8ed9411ffd6d1d5ba9758527afbae45a453333",
     "config/services.json": "2b8de24b0cde948f97e9a1c47aff4b0daa5359db67fb040cc4d1186d2840ca90",
     "config/budgets.json": "e9b41538addafcbeb36510dea4e4165a8272ef66d5a1d21dc9ffe6429aea8afb",
-    "config/telemetry-mapping.json": "518dec9313c616b9ad995f2319c060b8b66a5581bf8a43f65081f6a3a742982f",
+    "config/telemetry-mapping.json": "f8608736e60058c562a4094dc4197b7ef53ac4732b3fbe656676789db564af41",
     "config/model-pricing.json": "6698292874d39031f22662f9eee9f1aac50c0cf5b341068df260c537661c5f50"
   },
   "notes": [

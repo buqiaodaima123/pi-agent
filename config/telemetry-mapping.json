@@ -1,52 +1,88 @@
 {
-  "version": 1,
-  "status": "unverified",
-  "note": "G0 阶段字段映射尚未用真实探针确认；verified=false 时工具必须返回 DATA_NOT_READY，不得以默认值冒充。",
-  "verified": false,
-  "verifiedAt": null,
+  "version": 2,
+  "status": "verified",
+  "verifiedAt": "2026-11-17T02:14:59.939Z",
+  "note": "字段与查询模板来自本机实测（product-catalog gRPC 调用 + full core 栈）。改动后端后必须重新运行 lab/telemetry-probe.ts。",
+  "verified": true,
   "sources": {
     "prometheus": {
       "baseUrlEnv": "PROMETHEUS_URL",
-      "scrapeIntervalSeconds": null,
+      "scrapeIntervalSeconds": 60,
+      "ingestion": "otlp-push",
+      "note": "指标经 OTel Collector 以 OTLP 推送到 Prometheus /api/v1/otlp，不是抓取；SDK 导出间隔约 60s，告警窗口需 ≥3 分钟。",
       "probes": {
-        "seriesSample": null,
-        "errorRateSeries": null,
-        "latencyHistogram": null
+        "seriesSample": "http_server_request_duration_seconds_count",
+        "errorRateSeries": "http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}",
+        "latencyHistogram": "http_server_request_duration_seconds_bucket"
       }
     },
     "opensearch": {
       "baseUrlEnv": "OPENSEARCH_URL",
       "indexPattern": "otel-logs-*",
       "fields": {
-        "timestamp": null,
-        "serviceName": null,
-        "severity": null,
-        "body": null,
-        "traceId": null
+        "timestamp": "@timestamp",
+        "serviceName": "resource.service.name.keyword",
+        "severity": "severity.text",
+        "body": "body",
+        "traceId": "traceId",
+        "spanId": "spanId"
       },
-      "sampleDocument": null
+      "note": "service.name 是 text + .keyword 子字段，精确过滤/聚合必须用 .keyword；traceId 与 spanId 为顶层字段。",
+      "sampleDocument": {
+        "@timestamp": "2026-11-17T02:14:30.28348544Z",
+        "resource.service.name": "load-generator",
+        "severity.text": "INFO",
+        "traceId": "4c0f229c34fac131e2a161728c43e347",
+        "body": "Currency changed to CHF"
+      }
     },
     "jaeger": {
       "baseUrlEnv": "JAEGER_URL",
-      "serviceListProbe": null,
-      "traceProbe": null
+      "basePath": "/jaeger/ui",
+      "api": {
+        "services": "/jaeger/ui/api/services",
+        "traces": "/jaeger/ui/api/traces?service={service}&limit={limit}"
+      },
+      "note": "Jaeger v2，base_path 前缀由 vendor/opentelemetry-demo/src/jaeger/config.yml 设置。",
+      "serviceListProbe": [
+        "quote",
+        "image-provider",
+        "frontend-proxy",
+        "shipping",
+        "ad",
+        "recommendation",
+        "product-catalog",
+        "payment",
+        "cart",
+        "load-generator",
+        "flagd",
+        "frontend",
+        "currency",
+        "telemetry-docs",
+        "frontend-web"
+      ]
     }
   },
   "metricTemplates": {
     "http_error_rate": {
-      "query": null,
+      "query": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\",http_response_status_code=~\"5..\"}[3m])) / sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m]))",
       "unit": "ratio",
-      "notes": "待真实 series 确认后填写"
+      "notes": "分母为 0 时返回 null，不得当成 0 或正常。"
     },
     "http_request_rate": {
-      "query": null,
+      "query": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[3m]))",
       "unit": "requests/second",
-      "notes": "待真实 series 确认后填写"
+      "notes": "同时返回样本量（count）以便判断稀疏样本。"
     },
     "http_latency_p95": {
-      "query": null,
+      "query": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[3m]))) * 1000",
       "unit": "milliseconds",
-      "notes": "待真实 series 确认后填写"
+      "notes": "直方图为 explicit_bucket_histogram；样本过少时结果不稳定，需返回样本量。"
     }
-  }
+  },
+  "evidenceKindsAvailable": [
+    "metric",
+    "log",
+    "trace"
+  ]
 }

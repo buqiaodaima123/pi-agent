@@ -29,11 +29,9 @@ const proto = grpc.loadPackageDefinition(packageDefinition) as unknown as {
 
 const client = new proto.oteldemo.ProductCatalogService(address, grpc.credentials.createInsecure());
 
-function call<T>(fn: (cb: (err: grpc.ServiceError | null, res: T) => void) => void): Promise<T> {
+function call<T>(invoke: (cb: (err: grpc.ServiceError | null, res: unknown) => void) => void): Promise<T> {
   return new Promise((resolveCall, rejectCall) => {
-    const deadline = new Date(Date.now() + 8_000);
-    void deadline;
-    fn((err, res) => (err ? rejectCall(err) : resolveCall(res)));
+    invoke((err, res) => (err ? rejectCall(err) : resolveCall(res as T)));
   });
 }
 
