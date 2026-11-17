@@ -22,7 +22,7 @@ const body = {
       ],
     },
   },
-  _source: ["@timestamp", "body", "severity.text", "traceId", "spanId"],
+  _source: ["@timestamp", "body", "severity.text", "traceId", "spanId", "attributes"],
 };
 
 const response = await fetch(base + "/otel-logs*/_search", {
@@ -38,5 +38,5 @@ const total = json.hits?.total?.value ?? 0;
 console.log("total=" + total + " service=" + service + " window=" + minutes + "m");
 for (const hit of json.hits?.hits ?? []) {
   const s = hit._source;
-  console.log(JSON.stringify({ ts: s["@timestamp"], sev: (s["severity"] as { text?: string } | undefined)?.text, trace: s["traceId"], body: String(s["body"]).slice(0, 160) }));
+  console.log(JSON.stringify({ ts: s["@timestamp"], sev: (s["severity"] as { text?: string } | undefined)?.text, trace: s["traceId"], body: String(s["body"]).slice(0, 160), attrs: s["attributes"] }));
 }

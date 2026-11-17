@@ -9,16 +9,26 @@
   ],
   "change": "GetProduct 的 SELECT 读取 COALESCE(p.display_name, p.name)",
   "migrationApplied": false,
-  "imageTag": "piops/demo-product-catalog:d04-7cd3d40",
+  "imageTag": "piops/demo-product-catalog:d04-ebd7c04",
   "build": {
     "dockerfile": "work/lab/Dockerfile.d04",
     "context": "work/lab/worktree-d04"
   },
   "symptom": "商品详情（GetProduct）对合法商品返回 NOT_FOUND，前端 /api/products/* 返回 500",
   "evidence": {
-    "runtime": "trace: frontend-proxy 500 + product-catalog GetProduct error",
-    "code": "src/product-catalog/main.go:284",
-    "deployment": "deployments 表 d394c72b",
+    "runtime": "日志 attributes.error = 'pq: column p.display_name does not exist ... 42703'，带 traceId",
+    "code": "src/product-catalog/main.go:284 与错误日志行",
+    "deployment": "deployments 表（prev=d394c72b）",
     "schema": "catalog.products 无 display_name 列"
-  }
+  },
+  "commits": [
+    {
+      "sha": "7cd3d40f5f2ccb36898b8512257671401af5449a",
+      "message": "feat: GetProduct 读取 COALESCE(display_name, name) + migration"
+    },
+    {
+      "sha": "ebd7c04f7f681c734bec6c3a3c00c378f9fcc2b4",
+      "message": "fix: GetProduct 失败时记录数据库错误日志"
+    }
+  ]
 }
