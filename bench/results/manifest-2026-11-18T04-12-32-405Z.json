@@ -1,0 +1,16 @@
+{
+  "startedAt": "2026-11-18T04:12:32.406Z",
+  "gitRev": "fab524b",
+  "model": "unknown",
+  "provider": "unknown",
+  "promptVersion": "piops-prompt-v1",
+  "cases": [
+    "T03"
+  ],
+  "methods": [
+    "agent",
+    "sop",
+    "no-code"
+  ],
+  "repeats": 1
+}

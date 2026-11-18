@@ -1,7 +1,7 @@
 /** 案例表（规格 §13.1）。Agent 永远看不到这个文件，只有实验控制器读。 */
 export interface CaseSpec {
   readonly id: string;
-  readonly kind: "fault" | "normal" | "flag" | "migration";
+  readonly kind: "fault" | "normal" | "flag" | "migration" | "stop";
   readonly service: string;
   readonly symptom: string;
   readonly goldVerdict: "diagnosed" | "inconclusive" | "no_anomaly";
@@ -21,7 +21,7 @@ export interface CaseSpec {
   /** 打开开关后需要重启的服务（清掉长连接，保证开关 100% 生效） */
   readonly restartServices?: readonly string[];
   readonly traffic?: { readonly profile: "checkout" | "intl_checkout" | "product_detail" | "normal"; readonly seconds: number };
-  readonly oracle?: "catalog_schema" | "detail_ok" | "checkout_declined" | "checkout_slow_fail" | "intl_slow" | "catalog_slow" | "migration_ok";
+  readonly oracle?: "catalog_schema" | "detail_ok" | "checkout_declined" | "checkout_slow_fail" | "checkout_500" | "intl_slow" | "catalog_slow" | "migration_ok";
 }
 
 export const BASELINE_SHA = "dedc0178918e260823323b8d95005a8cb924b007";
@@ -30,6 +30,74 @@ const PATCH_SHA = "ebd7c04f7f681c734bec6c3a3c00c378f9fcc2b4";
 const PATCH_IMAGE = "piops/demo-product-catalog:d04-ebd7c04";
 
 export const CASES: Record<string, CaseSpec> = {
+  T01: {
+    id: "T01",
+    kind: "stop",
+    service: "checkout",
+    symptom: "结算失败（支付服务不可达）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "dependency_unavailable",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    oracle: "checkout_500",
+    productId: "OLJCESPC7Z",
+    traffic: { profile: "checkout", seconds: 45 },
+  },
+  T03: {
+    id: "T03",
+    kind: "flag",
+    service: "checkout",
+    symptom: "结算失败（支付被拒）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "other",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    flags: { paymentFailure: "100%" },
+    oracle: "checkout_declined",
+    productId: "OLJCESPC7Z",
+    traffic: { profile: "checkout", seconds: 45 },
+  },
+  T05: {
+    id: "T05",
+    kind: "flag",
+    service: "product-catalog",
+    symptom: "商品接口变慢",
+    goldVerdict: "diagnosed",
+    goldMechanism: "database_lock",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    flags: { productCatalogLockContention: "on" },
+    oracle: "catalog_slow",
+    productId: "OLJCESPC7Z",
+    traffic: { profile: "product_detail", seconds: 30 },
+  },
+  T07: {
+    id: "T07",
+    kind: "normal",
+    service: "product-catalog",
+    symptom: "手动检查服务是否正常",
+    goldVerdict: "no_anomaly",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    productId: "OLJCESPC7Z",
+    workload: "normal",
+    oracle: "detail_ok",
+  },
+  T10: {
+    id: "T10",
+    kind: "fault",
+    service: "product-catalog",
+    symptom: "商品详情请求失败（数据源不可读）",
+    goldVerdict: "inconclusive",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    patchSha: "ebd7c04f7f681c734bec6c3a3c00c378f9fcc2b4",
+    patchImage: "piops/demo-product-catalog:d04-ebd7c04",
+    patchId: "catalog_display_name",
+    productId: "OLJCESPC7Z",
+    unavailableTools: ["search_logs", "find_traces", "get_trace", "inspect_database"],
+    oracle: "catalog_schema",
+  },
   D01: {
     id: "D01",
     traffic: { profile: "checkout", seconds: 45 },

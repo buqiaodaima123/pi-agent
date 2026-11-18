@@ -173,6 +173,7 @@ async function prepare(): Promise<void> {
   if (spec.kind === "flag") return applyFlagPrepare();
   if (spec.kind === "migration") return applyMigrationPrepare();
   if (spec.kind === "fault") return inject();
+  if (spec.kind === "stop") return stopService();
   console.log("[prepare] " + caseId + "：切回基线镜像并生成正常流量");
   setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
@@ -180,6 +181,17 @@ async function prepare(): Promise<void> {
   recordDeployment(spec.baselineSha, spec.baselineImage, null);
   run("node", ["--import", "tsx", "lab/workload.ts", spec.workload ?? "normal", "25"]);
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703 残留错误");
+  await oracle();
+}
+
+async function stopService(): Promise<void> {
+  const target = spec.service === "checkout" ? "payment" : spec.service;
+  console.log("[prepare] " + caseId + "：停掉依赖服务 " + target);
+  run("docker", ["stop", "piops-demo-" + target + "-1"]);
+  if (spec.traffic !== undefined) {
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)], true);
+  }
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 60_000, "商品详情仍正常");
   await oracle();
 }
 
@@ -252,6 +264,9 @@ async function oracle(): Promise<void> {
     const logs = await logEvidence(15);
     checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
     checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
+  } else if (kind === "checkout_500") {
+    const checkout = await timedCheckout("United States", "USD");
+    checks.push({ name: "checkout_500", ok: checkout.status === 500, detail: checkout });
   } else if (kind === "checkout_declined") {
     const checkout = await timedCheckout("United States", "USD");
     checks.push({ name: "checkout_422", ok: checkout.status === 422, detail: checkout });
@@ -285,6 +300,10 @@ async function oracle(): Promise<void> {
 async function recover(): Promise<void> {
   console.log("[recover] " + caseId + " → 基线（开关复位 + 基线镜像）");
   setFlags(null);
+  if (spec.kind === "stop") {
+    const target = spec.service === "checkout" ? "payment" : spec.service;
+    run("docker", ["start", "piops-demo-" + target + "-1"], true);
+  }
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
   if (caseId === "D08" || caseId === "D04" || caseId === "D07") {

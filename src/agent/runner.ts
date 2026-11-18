@@ -93,12 +93,42 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
 
   // 仅 benchmark + BENCHMARK_MODE 生效：模拟指定数据源不可用（规格 §12.3），真实告警不受影响
   const labels = input.labels as Record<string, string>;
+  // 第三种方法 agent_no_code：关闭代码类工具，并隐藏部署的源码映射
+  const labelsAll = input.labels as Record<string, string>;
+  const noCode = labelsAll["no_code"] === "true";
   const degraded = new Set(
     input.source === "benchmark" && deps.config.benchmarkMode
       ? (labels["benchmark_unavailable"] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
       : [],
   );
-  const guardedTools = budgetedTools.map((tool) => {
+  const codeTools = new Set(["search_code", "read_code", "diff_code"]);
+  const noCodeTools = budgetedTools
+    .filter((tool) => !(noCode && codeTools.has(tool.name)))
+    .map((tool) => {
+      if (!noCode || tool.name !== "get_deployment") return tool;
+      return {
+        ...tool,
+        execute: async (id: string, params: unknown) => {
+          const result = await tool.execute(id, params as never);
+          const text = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+          let redacted = text;
+          try {
+            const parsed = JSON.parse(text) as { data?: { deployment?: Record<string, unknown> } };
+            if (parsed.data?.deployment !== undefined) {
+              delete parsed.data.deployment["sourceSha"];
+              delete parsed.data.deployment["imageId"];
+              delete parsed.data.deployment["repository"];
+              redacted = JSON.stringify(parsed);
+            }
+          } catch {
+            /* 保持原文 */
+          }
+          return { ...result, content: [{ type: "text" as const, text: redacted }] };
+        },
+      };
+    });
+
+  const guardedTools = noCodeTools.map((tool) => {
     if (!degraded.has(tool.name)) return tool;
     return {
       ...tool,

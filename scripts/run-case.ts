@@ -61,6 +61,7 @@ const input: IncidentInput = {
     case: caseId,
     benchmark: "true",
     ...(spec.unavailableTools === undefined ? {} : { benchmark_unavailable: spec.unavailableTools.join(",") }),
+    ...(method === "no-code" ? { no_code: "true" } : {}),
   },
   traceIds: [],
 };
