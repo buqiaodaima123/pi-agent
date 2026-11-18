@@ -51,6 +51,7 @@ curl -s http://127.0.0.1:3000/health/ready
 
 - worker 以只读方式挂载仓库（代码工具需要 git 历史），工作目录 /app/repo
 - 容器内通过 host.docker.internal 访问宿主机的 PostgreSQL / Prometheus / OpenSearch / Jaeger
+- 镜像**不含 git**（构建环境拉取 Debian 包失败），因此容器内 worker 的代码类工具不可用；代码检索请用本机 worker，或在容器内使用 no-code 方法。API 与飞书机器人不受影响。
 
 ## 5 分钟演示
 
