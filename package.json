@@ -33,7 +33,8 @@
     "test:contract": "vitest run tests/contract",
     "lab:collect-runtime": "node --import tsx lab/deployment-collector.ts",
     "case:run": "node --import tsx scripts/run-case.ts",
-    "seed:deployments": "node --import tsx scripts/seed-baseline-deployments.ts"
+    "seed:deployments": "node --import tsx scripts/seed-baseline-deployments.ts",
+    "bot:feishu": "node --import tsx scripts/feishu-bot.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
