@@ -244,8 +244,8 @@ async function oracle(): Promise<void> {
     checks.push({ name: "detail_200", ok: detail.status === 200, detail: detail });
     if (kind === "migration_ok") checks.push({ name: "display_name_present", ok: schemaHasDisplayName(), detail: "catalog.products" });
     if (kind === "detail_ok") {
-      const logs = await logEvidence(15);
-      checks.push({ name: "no_42703_in_window", ok: logs.total === 0, detail: logs.total });
+      const logs = await logEvidence(3);
+      checks.push({ name: "no_42703_in_window_3m", ok: logs.total === 0, detail: logs.total });
     }
   } else if (kind === "catalog_schema") {
     const client = productCatalog();

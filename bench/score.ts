@@ -43,7 +43,8 @@ for (const [method, list] of [...byMethod.entries()].sort()) {
 
 const detail: string[] = ["", "| 案例 | 方法 | 期望 | 实际 | 命中 |", "|---|---|---|---|---|"];
 for (const r of (records as Record[]).sort((a, b) => a.case.localeCompare(b.case) || a.method.localeCompare(b.method))) {
-  detail.push("| " + r.case + " | " + r.method + " | " + r.expected.verdict + (r.expected.mechanism === null ? "" : "/" + r.expected.mechanism) + " | " + (r.verdict ?? r.status) + (r.mechanism === null ? "" : "/" + r.mechanism) + " | " + (r.match ? "✅" : "❌") + " |");
+  const expected = r.expected === undefined ? "（准备失败）" : r.expected.verdict + (r.expected.mechanism === null ? "" : "/" + r.expected.mechanism);
+  detail.push("| " + r.case + " | " + r.method + " | " + expected + " | " + (r.verdict ?? r.status) + (r.mechanism === null || r.mechanism === undefined ? "" : "/" + r.mechanism) + " | " + (r.match ? "✅" : "❌") + " |");
 }
 
 const report = ["# G5 评测报告", "", "数据源：`" + target + "`", "", ...rows, ...detail].join("\n") + "\n";
