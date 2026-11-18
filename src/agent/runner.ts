@@ -242,7 +242,7 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     leaseToken: run.leaseToken,
     diagnosis: submitted,
     usage: {
-      destinationId: ((input.labels as Record<string, string> | undefined)?.["chat_id"] ?? entry.notificationChatId ?? "default"),
+      destinationId: ((input.labels as Record<string, string> | undefined)?.["chat_id"] ?? entry.notificationChatId ?? deps.config.feishu.alertChatId ?? "default"),
       promptVersion: PROMPT_VERSION,
       evidence: evidence.length,
       tokens: { ...totals },

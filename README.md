@@ -117,6 +117,46 @@ tests/         unit（22）、integration（需 PG）
 5. **D02 未通过（案例环境问题）**：`paymentUnreachable` 开关下仍观测到 payment 成功处理部分 Charge，导致模型看到混合证据而判 `inconclusive`。已定位为案例环境问题，不是模型能力问题；后续用真实停容器（T01）替代该场景。
 6. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
 
+## G4 飞书（已真实验收）
+
+### 配置
+
+在 `.env` 中配置：
+
+```bash
+FEISHU_ENABLED=true
+FEISHU_APP_ID=cli_xxx
+FEISHU_APP_SECRET=xxx
+FEISHU_ALLOWED_CHAT_IDS=oc_xxx   # 只响应这些群
+FEISHU_ALERT_CHAT_ID=oc_xxx      # 告警结果自动推送到这里
+```
+
+启动：`npm run bot:feishu`（长连接，无需公网 IP）。
+
+### 命令
+
+| 命令 | 作用 |
+|---|---|
+| `排查 <service> [最近N分钟]` | 发起排查，默认最近 10 分钟 |
+| `查询 <incidentId>` | 查看某次排查结论 |
+| `取消 <runId>` | 请求取消排队/运行中的任务 |
+
+### 验收记录（2026-11-18）
+
+| 场景 | 结果 |
+|---|---|
+| 群里 @ 机器人 → 受理卡 → 结果卡 | ✅ 事件 `b00c3a2a`，28s，`diagnosed/schema_code_mismatch`，$0.0063 |
+| Alertmanager 告警自动触发 | ✅ 事件 `98b18778`，结果卡自动进群 |
+| 重复投递同一告警 | ✅ 第二次 `deduped=true`，复用同一 run，不重复跑模型 |
+| 通知永久失败（无效 chat_id） | ✅ 标记 `failed`，attempts=1，未触发模型重跑 |
+| 通知瞬态失败退避 | ✅ attempts 1→2 时等待 1s→6s（含 jitter），符合 1/5/15/60/180 节奏 |
+
+### 已知限制
+
+- 使用飞书**测试企业**：应用只在测试企业内可见，群必须属于同一企业；
+- 机器人名称需在「应用能力 → 机器人 → 配置」里改，和「应用名称」是两个字段；
+- 长连接偶发 DNS 抖动（`getaddrinfo ENOTFOUND`）会自动重连，不影响通知发送（HTTP 走 IPv4）。
+
 ## G3 案例进度
 
 | 案例 | 类型 | 状态 |

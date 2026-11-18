@@ -5,6 +5,34 @@
   "note": "服务注册表由开发者手工配置；telemetryVerified=false 表示尚未用真实探针确认字段映射。",
   "services": [
     {
+      "id": "cart",
+      "environment": "lab",
+      "aliases": [
+        "cart"
+      ],
+      "dependencies": [
+        "product-catalog"
+      ],
+      "repositoryId": "otel-demo",
+      "sourceRoot": "vendor/opentelemetry-demo/src/cart",
+      "allowedCodePaths": [
+        "src/cart"
+      ],
+      "telemetryServiceName": "cart",
+      "logIndexPattern": "otel-logs-*",
+      "metricTemplateIds": [
+        "http_error_rate",
+        "http_request_rate",
+        "http_latency_p95"
+      ],
+      "allowedDatabaseViews": [],
+      "allowedConfigKeys": [
+        "CART_ADDR"
+      ],
+      "notificationChatId": null,
+      "telemetryVerified": false
+    },
+    {
       "id": "checkout",
       "environment": "lab",
       "aliases": [
@@ -40,6 +68,85 @@
       ],
       "notificationChatId": null,
       "telemetryVerified": false
+    },
+    {
+      "id": "currency",
+      "environment": "lab",
+      "aliases": [
+        "currency"
+      ],
+      "dependencies": [],
+      "repositoryId": "otel-demo",
+      "sourceRoot": "vendor/opentelemetry-demo/src/currency",
+      "allowedCodePaths": [
+        "src/currency"
+      ],
+      "telemetryServiceName": "currency",
+      "logIndexPattern": "otel-logs-*",
+      "metricTemplateIds": [
+        "http_error_rate",
+        "http_request_rate",
+        "http_latency_p95"
+      ],
+      "allowedDatabaseViews": [],
+      "allowedConfigKeys": [
+        "CURRENCY_ADDR"
+      ],
+      "notificationChatId": null,
+      "telemetryVerified": false
+    },
+    {
+      "id": "email",
+      "environment": "lab",
+      "aliases": [
+        "email"
+      ],
+      "dependencies": [],
+      "repositoryId": "otel-demo",
+      "sourceRoot": "vendor/opentelemetry-demo/src/email",
+      "allowedCodePaths": [
+        "src/email"
+      ],
+      "telemetryServiceName": "email",
+      "logIndexPattern": "otel-logs-*",
+      "metricTemplateIds": [
+        "http_error_rate",
+        "http_request_rate",
+        "http_latency_p95"
+      ],
+      "allowedDatabaseViews": [],
+      "allowedConfigKeys": [
+        "EMAIL_ADDR"
+      ],
+      "notificationChatId": null,
+      "telemetryVerified": false
+    },
+    {
+      "id": "frontend",
+      "environment": "lab",
+      "aliases": [
+        "frontend-proxy",
+        "web"
+      ],
+      "dependencies": [
+        "cart",
+        "checkout",
+        "currency",
+        "product-catalog",
+        "shipping"
+      ],
+      "repositoryId": "otel-demo",
+      "sourceRoot": "src/frontend",
+      "allowedCodePaths": [
+        "src/frontend"
+      ],
+      "telemetryServiceName": "frontend",
+      "logIndexPattern": "otel-logs-*",
+      "metricTemplateIds": [
+        "http_error_rate",
+        "http_latency_p95"
+      ],
+      "allowedDatabaseTables": []
     },
     {
       "id": "payment",
@@ -101,35 +208,6 @@
       ]
     },
     {
-      "id": "shipping",
-      "environment": "lab",
-      "aliases": [
-        "shipping"
-      ],
-      "dependencies": [
-        "quote"
-      ],
-      "repositoryId": "otel-demo",
-      "sourceRoot": "vendor/opentelemetry-demo/src/shipping",
-      "allowedCodePaths": [
-        "src/shipping"
-      ],
-      "telemetryServiceName": "shipping",
-      "logIndexPattern": "otel-logs-*",
-      "metricTemplateIds": [
-        "http_error_rate",
-        "http_request_rate",
-        "http_latency_p95"
-      ],
-      "allowedDatabaseViews": [],
-      "allowedConfigKeys": [
-        "SHIPPING_ADDR",
-        "QUOTE_ADDR"
-      ],
-      "notificationChatId": null,
-      "telemetryVerified": false
-    },
-    {
       "id": "quote",
       "environment": "lab",
       "aliases": [
@@ -156,20 +234,20 @@
       "telemetryVerified": false
     },
     {
-      "id": "cart",
+      "id": "shipping",
       "environment": "lab",
       "aliases": [
-        "cart"
+        "shipping"
       ],
       "dependencies": [
-        "product-catalog"
+        "quote"
       ],
       "repositoryId": "otel-demo",
-      "sourceRoot": "vendor/opentelemetry-demo/src/cart",
+      "sourceRoot": "vendor/opentelemetry-demo/src/shipping",
       "allowedCodePaths": [
-        "src/cart"
+        "src/shipping"
       ],
-      "telemetryServiceName": "cart",
+      "telemetryServiceName": "shipping",
       "logIndexPattern": "otel-logs-*",
       "metricTemplateIds": [
         "http_error_rate",
@@ -178,59 +256,8 @@
       ],
       "allowedDatabaseViews": [],
       "allowedConfigKeys": [
-        "CART_ADDR"
-      ],
-      "notificationChatId": null,
-      "telemetryVerified": false
-    },
-    {
-      "id": "currency",
-      "environment": "lab",
-      "aliases": [
-        "currency"
-      ],
-      "dependencies": [],
-      "repositoryId": "otel-demo",
-      "sourceRoot": "vendor/opentelemetry-demo/src/currency",
-      "allowedCodePaths": [
-        "src/currency"
-      ],
-      "telemetryServiceName": "currency",
-      "logIndexPattern": "otel-logs-*",
-      "metricTemplateIds": [
-        "http_error_rate",
-        "http_request_rate",
-        "http_latency_p95"
-      ],
-      "allowedDatabaseViews": [],
-      "allowedConfigKeys": [
-        "CURRENCY_ADDR"
-      ],
-      "notificationChatId": null,
-      "telemetryVerified": false
-    },
-    {
-      "id": "email",
-      "environment": "lab",
-      "aliases": [
-        "email"
-      ],
-      "dependencies": [],
-      "repositoryId": "otel-demo",
-      "sourceRoot": "vendor/opentelemetry-demo/src/email",
-      "allowedCodePaths": [
-        "src/email"
-      ],
-      "telemetryServiceName": "email",
-      "logIndexPattern": "otel-logs-*",
-      "metricTemplateIds": [
-        "http_error_rate",
-        "http_request_rate",
-        "http_latency_p95"
-      ],
-      "allowedDatabaseViews": [],
-      "allowedConfigKeys": [
-        "EMAIL_ADDR"
+        "SHIPPING_ADDR",
+        "QUOTE_ADDR"
       ],
       "notificationChatId": null,
       "telemetryVerified": false

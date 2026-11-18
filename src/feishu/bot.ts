@@ -154,7 +154,7 @@ export class FeishuBot {
           await markNotificationSent(this.deps.pool, item.id, messageId);
           console.log("[bot] notified " + item.kind + " -> " + item.destinationId);
         } catch (error) {
-          const permanent = /FEISHU_AUTH_FAILED|FEISHU_SEND_FAILED/.test(String(error));
+          const permanent = /FEISHU_AUTH_FAILED|230002|chat not found|invalid receive_id/i.test(String(error));
           const outcome = await markNotificationFailure(this.deps.pool, {
             id: item.id,
             error: String(error),
