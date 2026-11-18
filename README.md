@@ -211,6 +211,9 @@ FEISHU_ALERT_CHAT_ID=oc_xxx      # 告警结果自动推送到这里
 | 重复投递同一告警 | ✅ 第二次 `deduped=true`，复用同一 run，不重复跑模型 |
 | 通知永久失败（无效 chat_id） | ✅ 标记 `failed`，attempts=1，未触发模型重跑 |
 | 通知瞬态失败退避 | ✅ attempts 1→2 时等待 1s→6s（含 jitter），符合 1/5/15/60/180 节奏 |
+| 查询命令 | ✅ `查询 b00c3a2a` 返回结果卡 |
+| 追问命令 | ✅ `追问 b00c3a2a ...` 新建 run `9617a8a1`，completed，1 条 diagnosis |
+| 取消命令 | ✅ `取消 10ff04af` 后 run 状态 `cancelled`、diagnosis 0 条 |
 
 ### 已知限制
 

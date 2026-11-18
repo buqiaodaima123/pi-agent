@@ -18,6 +18,7 @@ function card(template: string, title: string, lines: string[]): unknown {
 export function acceptedCard(incident: IncidentSummary): unknown {
   return card("blue", "已受理 · " + incident.service, [
     "**事件**：" + incident.incidentId.slice(0, 8),
+    ...(incident.runId === null ? [] : ["**任务**：" + incident.runId.slice(0, 8) + "（可发送「取消 " + incident.runId.slice(0, 8) + "」）"]),
     "**服务**：" + incident.service,
     "**现象**：" + incident.symptom,
     "**窗口**：最近 " + incident.windowMinutes + " 分钟",
