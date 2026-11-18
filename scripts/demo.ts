@@ -18,7 +18,7 @@ if (token === "") {
 const now = new Date();
 const body = {
   schemaVersion: "1",
-  source: "manual",
+  source: "api",
   sourceEventId: "demo-" + randomUUID(),
   environment: "lab",
   service,

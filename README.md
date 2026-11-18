@@ -137,6 +137,15 @@ tests/         unit（22）、integration（需 PG）
 5. **D02 未通过（案例环境问题）**：`paymentUnreachable` 开关下仍观测到 payment 成功处理部分 Charge，导致模型看到混合证据而判 `inconclusive`。已定位为案例环境问题，不是模型能力问题；后续用真实停容器（T01）替代该场景。
 6. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
 
+## 可靠性与取消（已实测）
+
+| 场景 | 结果 |
+|---|---|
+| 同一告警 **100 次并发**重复投递 | 1 个事件、1 个 run、99 次 `deduped=true`、receipt `delivery_count=100` |
+| **2 个 worker** 并发消费 | 5 条 run 均为 1 条 diagnosis、1 条 final outbox（已发送），无重复提交 |
+| **取消运行中任务** | 运行中 202 → 15 秒内 `cancelled`，diagnosis 0 条（agent 被中断，不再产出结论） |
+| **杀掉 worker 后重启** | 任务被回收重跑（attempts=2），最终 `completed`，仍只有 1 条 diagnosis |
+
 ## G5 评测（首轮，5 个 T 案例）
 
 ### 方法

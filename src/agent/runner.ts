@@ -10,7 +10,7 @@ import { defaultRepository } from "../adapters/code.js";
 import { createBusinessDbPool } from "../adapters/business-db.js";
 import { loadAllEvidence } from "../evidence/store.js";
 import { finishRun } from "../storage/finish.js";
-import { heartbeat } from "../queue/claim.js";
+import { heartbeat, isCancelRequested } from "../queue/claim.js";
 import type { Diagnosis, DiagnosisContext } from "../domain/diagnosis.js";
 import type { IncidentInput } from "../domain/incident.js";
 import type { ClaimedRun } from "../queue/claim.js";
@@ -144,6 +144,7 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   const agent = createTroubleshooterAgent({ modelRuntime, tools: guardedTools, systemPrompt: buildSystemPrompt() });
 
   const pendingTools = new Map<string, { name: string; args: unknown; startedAt: number }>();
+  let cancelled = false;
   let lastModelError: string | null = null;
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 
@@ -226,7 +227,14 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   });
 
   const heartbeatTimer = setInterval(() => {
-    void heartbeat(deps.pool, run.runId, run.leaseToken, deps.budgets.queue.leaseSeconds);
+    void (async () => {
+      await heartbeat(deps.pool, run.runId, run.leaseToken, deps.budgets.queue.leaseSeconds);
+      if (!cancelled && (await isCancelRequested(deps.pool, run.runId))) {
+        cancelled = true;
+        console.error("[runner] cancel requested, aborting agent");
+        agent.abort();
+      }
+    })();
   }, deps.budgets.queue.heartbeatSeconds * 1000);
 
   const deadline = setTimeout(() => {
@@ -236,12 +244,28 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
   try {
     await agent.prompt(buildUserPrompt(input));
 
+    if (cancelled) {
+      await deps.pool.query(
+        "UPDATE analysis_runs SET status='cancelled', finished_at=now(), lease_token=NULL WHERE id=$1 AND lease_token=$2",
+        [run.runId, run.leaseToken],
+      );
+      await deps.pool.query("UPDATE run_attempts SET status='cancelled', finished_at=now() WHERE run_id=$1 AND lease_token=$2", [run.runId, run.leaseToken]);
+      return;
+    }
+
     // 规格 §10.4：模型调用本身失败（429/网络/5xx）允许有限重试一次；订阅保持开启以捕获错误
     if (submitted === null && lastModelError !== null && !budget.exceeded) {
       console.error("[runner] model error, retrying once: " + lastModelError);
       lastModelError = null;
       await sleep(2_000);
       await agent.prompt(buildUserPrompt(input));
+    }
+    if (cancelled) {
+      await deps.pool.query(
+        "UPDATE analysis_runs SET status='cancelled', finished_at=now(), lease_token=NULL WHERE id=$1 AND lease_token=$2",
+        [run.runId, run.leaseToken],
+      );
+      return;
     }
     if (submitted === null && lastModelError !== null) {
       throw new Error("MODEL_ERROR: " + lastModelError);

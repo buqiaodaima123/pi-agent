@@ -115,23 +115,61 @@ export class FeishuBot {
     }
 
     if (command.kind === "cancel") {
-      const updated = await this.deps.pool.query(
-        "UPDATE analysis_runs SET cancel_requested_at = now() WHERE id = $1 AND status IN ('queued','running')",
-        [command.runId],
-      );
-      await sendText(this.client, chatId, updated.rowCount === 1 ? "已请求取消 " + command.runId.slice(0, 8) : "没找到可取消的任务：" + command.runId.slice(0, 8));
+      const run = await this.resolveRun(command.runId);
+      if (run === undefined) {
+        await sendText(this.client, chatId, "没找到任务：" + command.runId.slice(0, 8));
+        return;
+      }
+      const updated = await this.deps.pool.query("UPDATE analysis_runs SET cancel_requested_at = now() WHERE id = $1 AND status IN ('queued','running')", [run.id]);
+      await sendText(this.client, chatId, updated.rowCount === 1 ? "已请求取消 " + run.id.slice(0, 8) : "任务不在可取消状态：" + run.id.slice(0, 8));
       return;
     }
 
     if (command.kind === "query") {
-      const row = await this.deps.pool.query<{ id: string; service: string; symptom: string }>("SELECT id, service, symptom FROM incidents WHERE id = $1", [command.incidentId]);
-      const incident = row.rows[0];
+      const incident = await this.resolveIncident(command.incidentId);
       if (incident === undefined) {
         await sendText(this.client, chatId, "没找到事件：" + command.incidentId.slice(0, 8));
         return;
       }
       const card = await this.buildResultCard(incident.id, incident.service);
       await sendCard(this.client, chatId, card);
+    }
+
+    if (command.kind === "followup") {
+      const incident = await this.resolveIncident(command.incidentId);
+      if (incident === undefined) {
+        await sendText(this.client, chatId, "没找到事件：" + command.incidentId.slice(0, 8));
+        return;
+      }
+      const active = await this.deps.pool.query("SELECT id FROM analysis_runs WHERE incident_id = $1 AND status IN ('queued','running')", [incident.id]);
+      if (active.rows[0] !== undefined) {
+        await sendText(this.client, chatId, "该事件还在排查中，完成后再追问。");
+        return;
+      }
+      const now = new Date();
+      const windowStart = new Date(now.getTime() - 15 * 60_000).toISOString();
+      const seq = await this.deps.pool.query<{ next: number }>("SELECT COALESCE(MAX(sequence),0)+1 AS next FROM analysis_runs WHERE incident_id = $1", [incident.id]);
+      const input = {
+        schemaVersion: "1", source: "feishu", sourceEventId: messageId, environment: "lab", service: incident.service,
+        symptom: "追问：" + command.question.slice(0, 200), severity: "warning", observedAt: now.toISOString(),
+        window: { start: windowStart, end: now.toISOString() },
+        labels: { chat_id: chatId, message_id: messageId, followup_question: command.question.slice(0, 500) },
+        traceIds: [],
+      };
+      const created = await this.deps.pool.query<{ id: string }>(
+        "INSERT INTO analysis_runs (incident_id, sequence, reason, input_json, frozen_window, method, model_config, config_hash, prompt_hash, status) VALUES ($1,$2,'followup',$3,tstzrange($4::timestamptz,$5::timestamptz,'[)'),'agent',$6,$7,$8,'queued') RETURNING id",
+        [incident.id, seq.rows[0]?.next ?? 1, JSON.stringify(input), windowStart, input.window.end, JSON.stringify({ provider: this.deps.appConfig.llm.provider, model: this.deps.appConfig.llm.modelId }), hash("feishu-followup"), hash("feishu-followup")],
+      );
+      const runId = created.rows[0]?.id;
+      if (runId !== undefined) {
+        await this.deps.pool.query(
+          "INSERT INTO notification_outbox (run_id, kind, destination_id, payload, status) VALUES ($1,'accepted',$2,$3,'pending') ON CONFLICT DO NOTHING",
+          [runId, chatId, JSON.stringify({ runId, incidentId: incident.id, acceptedAt: new Date().toISOString() })],
+        );
+      }
+      console.log("[bot] followup incident=" + incident.id + " run=" + String(runId));
+      await sendText(this.client, chatId, "已创建追问任务：" + (runId ?? "").slice(0, 8) + "，完成后回复结论。");
+      return;
     }
   }
 
@@ -170,6 +208,22 @@ export class FeishuBot {
         await new Promise((r) => setTimeout(r, 2_000));
       }
     }
+  }
+
+  private async resolveIncident(idOrPrefix: string): Promise<{ id: string; service: string; symptom: string } | undefined> {
+    const row = await this.deps.pool.query<{ id: string; service: string; symptom: string }>(
+      "SELECT id, service, symptom FROM incidents WHERE id::text = $1 OR id::text LIKE $1 || '%' LIMIT 1",
+      [idOrPrefix],
+    );
+    return row.rows[0];
+  }
+
+  private async resolveRun(idOrPrefix: string): Promise<{ id: string } | undefined> {
+    const row = await this.deps.pool.query<{ id: string }>(
+      "SELECT id FROM analysis_runs WHERE id::text = $1 OR id::text LIKE $1 || '%' LIMIT 1",
+      [idOrPrefix],
+    );
+    return row.rows[0];
   }
 
   private async renderAccepted(payload: unknown): Promise<unknown> {

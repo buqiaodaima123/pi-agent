@@ -17,6 +17,16 @@ describe("飞书命令解析", () => {
     expect(parseCommand("取消 " + id)).toEqual({ kind: "cancel", runId: id });
   });
 
+  it("支持 8 位短编号与追问", () => {
+    expect(parseCommand("查询 b00c3a2a")).toEqual({ kind: "query", incidentId: "b00c3a2a" });
+    expect(parseCommand("取消 03b9d0e1")).toEqual({ kind: "cancel", runId: "03b9d0e1" });
+    expect(parseCommand("追问 b00c3a2a 为什么不是支付服务的问题？")).toEqual({
+      kind: "followup",
+      incidentId: "b00c3a2a",
+      question: "为什么不是支付服务的问题？",
+    });
+  });
+
   it("帮助与未知命令", () => {
     expect(parseCommand("帮助").kind).toBe("help");
     expect(parseCommand("你好").kind).toBe("unknown");
