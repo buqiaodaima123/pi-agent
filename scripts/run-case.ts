@@ -56,12 +56,14 @@ const input: IncidentInput = {
   symptom: spec.symptom,
   severity: "warning",
   observedAt: now.toISOString(),
-  window: { start: new Date(now.getTime() - 3 * 60_000).toISOString(), end: now.toISOString() },
+  window: { start: new Date(now.getTime() - (spec.windowMinutes ?? 3) * 60_000).toISOString(), end: now.toISOString() },
   labels: {
     case: caseId,
     benchmark: "true",
     ...(spec.unavailableTools === undefined ? {} : { benchmark_unavailable: spec.unavailableTools.join(",") }),
     ...(method === "no-code" ? { no_code: "true" } : {}),
+    ...(caseId === "T11" ? { benchmark_degrade: "timeout" } : {}),
+    ...(caseId === "T10" ? { hide_source: "true" } : {}),
   },
   traceIds: [],
 };

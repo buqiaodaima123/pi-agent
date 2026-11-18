@@ -1,0 +1,1 @@
+{"repeat":1,"method":"agent","case":"T02","durationMs":473169,"exitCode":0,"expected":{"verdict":"diagnosed","mechanism":"dependency_unavailable"},"status":"queued","error":null,"verdict":null,"mechanism":null,"summary":null,"match":false,"evidence":0,"toolCalls":[],"usage":null}

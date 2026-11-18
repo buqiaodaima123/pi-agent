@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CASES, type CaseSpec } from "./cases.js";
 import { closeQuietly, getProduct, listProducts, productCatalog } from "./lib/demo-client.js";
@@ -176,6 +176,7 @@ async function prepare(): Promise<void> {
   if (spec.kind === "stop") return stopService();
   if (spec.kind === "config") return applyConfigPrepare();
   if (spec.kind === "recovered") return applyRecoveredPrepare();
+  if (spec.kind === "lock") return applyLockPrepare();
   console.log("[prepare] " + caseId + "：切回基线镜像并生成正常流量");
   setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
@@ -214,6 +215,26 @@ async function applyRecoveredPrepare(): Promise<void> {
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703");
   recordDeployment(spec.baselineSha, spec.baselineImage, null);
+  // 容器重启后会有冷启动/建连抖动：等到连续 3 次详情 <100ms，再静置 60s 让窗口只剩正常请求
+  let stable = 0;
+  const stabilizeDeadline = Date.now() + 4 * 60_000;
+  while (Date.now() < stabilizeDeadline && stable < 3) {
+    const probe = await detailLatency();
+    stable = probe.status === 200 && probe.ms < 100 ? stable + 1 : 0;
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+  console.log("[prepare] 稳定探测通过（stable=" + stable + "），静置 90s 让窗口只剩稳定流量");
+  await new Promise((r) => setTimeout(r, 90_000));
+  await oracle();
+}
+
+async function applyLockPrepare(): Promise<void> {
+  console.log("[prepare] " + caseId + "：外部事务持有 catalog.products 排他锁 60 秒");
+  run("docker", ["exec", "-d", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-c", "begin; lock table catalog.products in access exclusive mode; select pg_sleep(60); commit;"]);
+  await new Promise((r) => setTimeout(r, 3_000));
+  if (spec.traffic !== undefined) {
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)], true);
+  }
   await oracle();
 }
 
@@ -245,6 +266,13 @@ async function inject(): Promise<void> {
   if (logs.total === 0) {
     await waitFor(async () => (await logEvidence(10)).total > 0, 90_000, "错误日志入库（42703）");
     logs = await logEvidence(10);
+  }
+  if (spec.extraDeploy !== undefined) {
+    console.log("[inject] 追加无关发布：" + spec.extraDeploy.service);
+    const imageId = run("docker", ["image", "inspect", "--format", "{{.Id}}", spec.extraDeploy.image], true).trim() || "sha256:unknown";
+    const cfgPath = join(rootDir, "work/lab/deployment-extra-" + caseId + ".json");
+    writeFileSync(cfgPath, JSON.stringify({ buildContextHash: "unrelated", patchId: null, imageTag: spec.extraDeploy.image, baseSha: spec.extraDeploy.sha, migrationApplied: false }, null, 2) + "\n", "utf8");
+    console.log("deployment-extra: " + run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.extraDeploy.service, spec.extraDeploy.sha, imageId, "false", "@" + cfgPath]).trim());
   }
   console.log(JSON.stringify({ injected: true, logHits: logs.total, schemaMissing: !schemaHasDisplayName() }, null, 2));
   await oracle();
@@ -298,8 +326,9 @@ async function oracle(): Promise<void> {
     checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
     checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
   } else if (kind === "checkout_500") {
+    // quote/payment 不可达时，前端代理可能 15s 超时返回 504，两者都算依赖失败
     const checkout = await timedCheckout("United States", "USD");
-    checks.push({ name: "checkout_500", ok: checkout.status === 500, detail: checkout });
+    checks.push({ name: "checkout_failed", ok: checkout.status === 500 || checkout.status === 504, detail: checkout });
   } else if (kind === "checkout_declined") {
     const checkout = await timedCheckout("United States", "USD");
     checks.push({ name: "checkout_422", ok: checkout.status === 422, detail: checkout });
@@ -339,6 +368,9 @@ async function recover(): Promise<void> {
   }
   if (spec.kind === "config") {
     run("docker", [...composeArgs(), "up", "-d", "--no-build", "checkout"], true);
+  }
+  if (spec.kind === "lock") {
+    run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "select pg_terminate_backend(pid) from pg_stat_activity where query like '%pg_sleep%' and pid <> pg_backend_pid();"], true);
   }
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");

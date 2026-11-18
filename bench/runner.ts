@@ -1,5 +1,5 @@
 import { spawnSync, execFileSync } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** G5 评测 runner：对每个 案例 × 方法 × 重复 跑一次 run-case，把结果写 jsonl。 */
@@ -35,6 +35,10 @@ interface RunCaseResult {
   evidence: number;
   toolCalls: Array<{ name: string; n: number }>;
   usage: { tokens?: { cost?: number; input?: number; output?: number }; budget?: { toolCalls?: number; modelRequests?: number } } | null;
+}
+
+function stdoutOf(proc: { stdout?: string | null }): string {
+  return proc.stdout ?? "";
 }
 
 function parseResult(stdout: string): RunCaseResult | null {
@@ -74,6 +78,9 @@ for (let repeat = 1; repeat <= repeats; repeat += 1) {
         timeout: 15 * 60_000,
         env: { ...process.env, BENCHMARK_MODE: process.env["BENCHMARK_MODE"] ?? "true" },
       });
+      // 保存每次运行的完整输出，便于排查"准备失败"
+      mkdirSync(join(rootDir, "bench/results/logs"), { recursive: true });
+      writeFileSync(join(rootDir, "bench/results/logs", method + "-" + caseId + "-r" + repeat + ".log"), stdoutOf(proc), "utf8");
       // 每个案例结束后恢复环境（停掉的服务/开关/镜像），避免污染下一个案例
       spawnSync("node", ["--import", "tsx", "lab/controller.ts", "recover", "--case=" + caseId], {
         cwd: rootDir,

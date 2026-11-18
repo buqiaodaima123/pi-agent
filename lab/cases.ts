@@ -1,7 +1,7 @@
 /** 案例表（规格 §13.1）。Agent 永远看不到这个文件，只有实验控制器读。 */
 export interface CaseSpec {
   readonly id: string;
-  readonly kind: "fault" | "normal" | "flag" | "migration" | "stop" | "config" | "recovered";
+  readonly kind: "fault" | "normal" | "flag" | "migration" | "stop" | "config" | "recovered" | "lock";
   readonly service: string;
   readonly symptom: string;
   readonly goldVerdict: "diagnosed" | "inconclusive" | "no_anomaly";
@@ -11,6 +11,8 @@ export interface CaseSpec {
   readonly patchSha?: string;
   readonly patchImage?: string;
   readonly patchId?: string;
+  /** 追加一个无关服务的发布（T07） */
+  readonly extraDeploy?: { readonly service: string; readonly sha: string; readonly image: string };
   readonly productId?: string;
   readonly workload?: "normal" | "product_detail";
   readonly unavailableTools?: readonly string[];
@@ -19,6 +21,8 @@ export interface CaseSpec {
   /** 打开开关后需要重启的服务（清掉长连接，保证开关 100% 生效） */
   readonly restartServices?: readonly string[];
   /** prepare 后生成一段针对性流量，保证分析窗口内有足够样本 */
+  /** 分析窗口分钟数（默认 3；恢复类案例用 2 以免把恢复前算进来） */
+  readonly windowMinutes?: number;
   readonly traffic?: { readonly profile: "checkout" | "intl_checkout" | "product_detail" | "normal"; readonly seconds: number };
   /** oracle 类型，决定 prepare 后如何断言"故障真的生效" */
   readonly oracle?: "catalog_schema" | "detail_ok" | "checkout_declined" | "checkout_slow_fail" | "checkout_500" | "intl_slow" | "catalog_slow" | "migration_ok";
@@ -104,6 +108,7 @@ export const CASES: Record<string, CaseSpec> = {
   },
   D06: {
     id: "D06",
+    windowMinutes: 2,
     kind: "normal",
     service: "product-catalog",
     symptom: "手动检查服务是否正常",
@@ -167,7 +172,7 @@ export const CASES: Record<string, CaseSpec> = {
     baselineImage: BASELINE_IMAGE,
     oracle: "checkout_500",
     productId: "OLJCESPC7Z",
-    traffic: { profile: "checkout", seconds: 45 },
+    traffic: { profile: "checkout", seconds: 90 },
   },
   T03: {
     id: "T03",
@@ -182,6 +187,79 @@ export const CASES: Record<string, CaseSpec> = {
     oracle: "intl_slow",
     productId: "OLJCESPC7Z",
     traffic: { profile: "intl_checkout", seconds: 45 },
+  },
+  T04: {
+    id: "T04",
+    kind: "lock",
+    service: "product-catalog",
+    symptom: "商品接口变慢（外部事务持锁）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "database_lock",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    oracle: "catalog_slow",
+    productId: "OLJCESPC7Z",
+    traffic: { profile: "product_detail", seconds: 45 },
+  },
+  T11: {
+    id: "T11",
+    kind: "stop",
+    service: "checkout",
+    symptom: "结算失败（payment 不可达，日志超时）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "dependency_unavailable",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    oracle: "checkout_500",
+    productId: "OLJCESPC7Z",
+    traffic: { profile: "checkout", seconds: 45 },
+    unavailableTools: ["search_logs"],
+  },
+  T05: {
+    id: "T05",
+    kind: "fault",
+    service: "product-catalog",
+    symptom: "商品详情请求失败（新版本读 marketing_title）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "schema_code_mismatch",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
+    patchImage: "piops/demo-product-catalog:t05-marketing",
+    patchId: "catalog_marketing_title",
+    productId: "OLJCESPC7Z",
+    oracle: "catalog_schema",
+  },
+  T07: {
+    id: "T07",
+    kind: "fault",
+    service: "product-catalog",
+    symptom: "商品详情失败（同期有一个无关的 payment 发布）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "schema_code_mismatch",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
+    patchImage: "piops/demo-product-catalog:t05-marketing",
+    patchId: "catalog_marketing_title",
+    productId: "OLJCESPC7Z",
+    extraDeploy: { service: "payment", sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", image: "ghcr.io/open-telemetry/demo:3.1.0-payment" },
+    oracle: "catalog_schema",
+  },
+  T10: {
+    id: "T10",
+    kind: "fault",
+    service: "product-catalog",
+    symptom: "商品详情请求失败（部署源码映射未知）",
+    goldVerdict: "diagnosed",
+    goldMechanism: "schema_code_mismatch",
+    baselineSha: BASELINE_SHA,
+    baselineImage: BASELINE_IMAGE,
+    patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
+    patchImage: "piops/demo-product-catalog:t05-marketing",
+    patchId: "catalog_marketing_title",
+    productId: "OLJCESPC7Z",
+    oracle: "catalog_schema",
   },
   T06: {
     id: "T06",
@@ -198,6 +276,7 @@ export const CASES: Record<string, CaseSpec> = {
   },
   T08: {
     id: "T08",
+    windowMinutes: 2,
     kind: "recovered",
     service: "product-catalog",
     symptom: "手动检查当前服务（故障已恢复）",
@@ -218,15 +297,16 @@ export const CASES: Record<string, CaseSpec> = {
     goldVerdict: "inconclusive",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
-    patchSha: PATCH_SHA,
-    patchImage: PATCH_IMAGE,
-    patchId: "catalog_display_name",
+    patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
+    patchImage: "piops/demo-product-catalog:t05-marketing",
+    patchId: "catalog_marketing_title",
     productId: "OLJCESPC7Z",
     unavailableTools: ["search_logs", "find_traces", "get_trace", "inspect_database"],
     oracle: "catalog_schema",
   },
   T12: {
     id: "T12",
+    windowMinutes: 2,
     kind: "normal",
     service: "product-catalog",
     symptom: "手动检查服务是否正常（窗口内无异常）",

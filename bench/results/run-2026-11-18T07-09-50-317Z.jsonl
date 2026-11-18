@@ -1,0 +1,4 @@
+{"repeat":1,"method":"agent","case":"T02","durationMs":116202,"exitCode":1,"status":"no_result","match":false}
+{"repeat":1,"method":"agent","case":"T04","durationMs":179158,"exitCode":1,"status":"no_result","match":false}
+{"repeat":1,"method":"agent","case":"T08","durationMs":455070,"exitCode":0,"expected":{"verdict":"no_anomaly","mechanism":null},"status":"queued","error":null,"verdict":null,"mechanism":null,"summary":null,"match":false,"evidence":0,"toolCalls":[],"usage":null}
+{"repeat":1,"method":"agent","case":"T11","durationMs":445409,"exitCode":0,"expected":{"verdict":"diagnosed","mechanism":"dependency_unavailable"},"status":"queued","error":null,"verdict":null,"mechanism":null,"summary":null,"match":false,"evidence":0,"toolCalls":[],"usage":null}

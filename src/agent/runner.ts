@@ -101,8 +101,33 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
       ? (labels["benchmark_unavailable"] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
       : [],
   );
+  const degradeMode = labelsAll["benchmark_degrade"] === "timeout" ? "timeout" : "unavailable";
+  const hideSource = labelsAll["hide_source"] === "true";
   const codeTools = new Set(["search_code", "read_code", "diff_code"]);
-  const noCodeTools = budgetedTools
+  const redactedTools = budgetedTools.map((tool) => {
+    if (!hideSource || tool.name !== "get_deployment") return tool;
+    return {
+      ...tool,
+      execute: async (id: string, params: unknown) => {
+        const result = await tool.execute(id, params as never);
+        const text = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+        let redacted = text;
+        try {
+          const parsed = JSON.parse(text) as { data?: { deployment?: Record<string, unknown> } };
+          if (parsed.data?.deployment !== undefined) {
+            delete parsed.data.deployment["sourceSha"];
+            delete parsed.data.deployment["repository"];
+            delete parsed.data.deployment["imageId"];
+            redacted = JSON.stringify(parsed);
+          }
+        } catch {
+          /* 保持原文 */
+        }
+        return { ...result, content: [{ type: "text" as const, text: redacted }] };
+      },
+    };
+  });
+  const noCodeTools = redactedTools
     .filter((tool) => !(noCode && codeTools.has(tool.name)))
     .map((tool) => {
       if (!noCode || tool.name !== "get_deployment") return tool;
@@ -133,8 +158,19 @@ export async function runDiagnosis(deps: RunnerDeps, run: ClaimedRun): Promise<v
     return {
       ...tool,
       execute: async () => ({
-        content: [{ type: "text" as const, text: "DATA_NOT_READY: 本案例中该数据源不可用（benchmark 模拟），请基于其他证据或给出 inconclusive。" }],
-        details: { status: "error", error: { code: "DATA_NOT_READY", message: "benchmark 模拟数据源不可用" } },
+        content: [
+          {
+            type: "text" as const,
+            text:
+              degradeMode === "timeout"
+                ? "TIMEOUT: 该数据源查询超时（benchmark 模拟），请换用其他证据并在结论中说明日志缺失。"
+                : "DATA_NOT_READY: 本案例中该数据源不可用（benchmark 模拟），请基于其他证据或给出 inconclusive。",
+          },
+        ],
+        details: {
+          status: "error",
+          error: { code: degradeMode === "timeout" ? "TIMEOUT" : "DATA_NOT_READY", message: "benchmark 模拟数据源异常" },
+        },
         isError: true,
       }),
     };
