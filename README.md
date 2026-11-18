@@ -1,63 +1,82 @@
 # PiOps Agent
 
-面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链和部署版本代码，输出有证据的诊断与下一步建议。
+面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链、部署版本与数据库状态，输出**带证据**的诊断与下一步建议。
 
-> 当前状态：**G0/G1 完成。G1 含完整 core 演练栈（25 容器）、Prometheus 告警规则 + Alertmanager、D04 补丁镜像与部署登记、程序化 oracle 与恢复循环；G2 已交付领域契约/迁移/队列/outbox（含 5 个 PostgreSQL 集成测试）。API、Worker、Pi 工具层尚未实现。**
-> 本文只描述已实现并有测试输出的部分，未验证能力一律标注。
+> 只读：所有工具都是查询类，不执行任何修复动作；诊断结论必须能追溯到具体证据。
 
-## 已完成
+## 项目状态
 
-| 项 | 证据 |
-| --- | --- |
-| 版本可追溯 | `config/versions.lock.json`：Node v24.19.0、Pi 1.5.2、Demo 3.1.0 @ `dedc0178`、配置 sha256 |
-| 环境自检 | `npm run doctor`：17 ok / 1 warn / 0 fail（warn = Docker engine 未连接） |
-| 配置校验 | 8 个服务注册表 + 依赖闭包校验；预算/遥测/价格配置加载；配置漂移检测 |
-| Pi 最小工具循环 | `npm run smoke`：工具执行 1 次、toolResult 1 条，事件链 `agent_start → tool_execution_start/end → turn_end → agent_end` |
-| 只读工具契约 | `read_service_config`：白名单键、`OUT_OF_SCOPE`、未知服务可选值、`empty` 不设 isError |
-| 演练环境生成 | `npm run lab:prepare`：校验 Demo HEAD、剥离 20 个固定 `container_name`、`docker compose config` 通过 |
-| 领域契约 | `IncidentInput`（告警窗口 ≤30min、ISO 时间、traceIds ≤5）、`Diagnosis`（verdict 三态、两类互补证据、no_anomaly 需正向证据、引用/窗口/服务校验）、`Evidence`、`ToolReply`（error 与 empty 分离） |
-| 去重键 | episode key / receipt key / incident key（§10.2），新 `startsAt` 视为新事件，resolved 不新开 run |
-| 迁移 | `migrations/001_init.sql`：11 张表、部分唯一索引（每事件至多一个 active run）、fencing 字段 |
-| 队列与恢复 | `claimNextRun`（`FOR UPDATE SKIP LOCKED` + lease + attempt + deadline）、`heartbeat` token 校验、`reapStaleRuns` 幂等回收 |
-| 完成与通知 | `finishRun` 同事务写 diagnosis + completed + final outbox，旧 lease 抛 `LeaseLostError`；outbox 退避 1/5/15/60/180s + jitter |
-| 本地数据库 | 免安装 PostgreSQL 16.10（`work/pg`，仅监听 127.0.0.1:5432），`npm run pg -- init/start/create-db` 管理 |
-| 迁移验证 | `npm run db:migrate` 在真实库执行 `001_init.sql`，12 张表建立成功 |
-| 集成测试 | `npm run test:integration` → **5 passed**（重复投递只建 1 个 run、attempt 写入、旧 token heartbeat 失败、finish 原子性 + 旧 lease 拒绝、outbox 领取发送、回收幂等） |
-| 测试汇总 | `npm test` → **22 passed** |
-| 演练环境（最小集） | `npm run lab:up` 启动 product-catalog/otel-collector/prometheus/jaeger/opensearch/flagd/astronomy-db；`lab/probe-product.ts` 真实 gRPC 调用返回 10 个商品 |
-| 遥测实测 | `lab/telemetry-probe.ts`：Prometheus 1460+ series（`http_server_request_duration_seconds_*`）、Jaeger 服务列表含 product-catalog、OpenSearch 索引 `otel-logs-*` |
-| 告警链路 | Prometheus 规则 `DemoHighErrorRate`（frontend 5xx >10% / 3m）→ Alertmanager `piops-api` receiver；实测 firing 并在 AM 中 active |
-| 实验控制器 | `lab/controller.ts`：`inject` 部署补丁并等待症状、`oracle` 四项独立断言、`recover` 回基线并登记部署 |
-| D04 证据 | 日志 `attributes.error` 含 `42703`、gRPC GetProduct NOT_FOUND、schema 无 display_name、deployments 记录 sha/image |
-| 环境验真 | `npm run lab:verify` → 7 项全过（日志 115,868 条、Jaeger 服务列表、告警规则、Alertmanager ready） |
-| 已知缺口 | API 未实现，Alertmanager webhook 投递失败（告警仍 active）；`checkout`/`intl_checkout` workload 未实现（运行时显式退出）；Agent 工具层未实现 |
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| G1 | OpenTelemetry Demo 3.1.0 演练栈、告警链路、故障注入与恢复 | ✅ |
+| G2 | 领域契约、PostgreSQL 迁移、队列/租约/outbox、API | ✅ |
+| G3 | 开发案例 D01–D08（7 通过 / D02 记为案例环境问题）、SOP 基线 | ✅ |
+| G4 | 飞书长连接、命令、受理/结果卡片、告警自动推送、通知重试 | ✅ 真实验收 |
+| G5 | 三方法评测（agent / no-code / sop），5 个 T 案例 × 2 次 | ✅ 首轮 |
+| G6 | Dockerfile、compose、演示与文档 | ✅ |
 
-## 未完成 / 未验证（明确标注）
+## 能力
 
-- **Docker engine 未运行**：Demo 未启动，`lab:up/verify/down` 未实现；三种遥测探针未执行。
-- **数据库仅本地验证**：迁移与集成测试跑在 `work/pg` 的单机实例上，未在容器化/多实例部署下验证。
-- **遥测字段未验证**：`config/telemetry-mapping.json` `verified=false`、字段为 null，工具必须返回 `DATA_NOT_READY`。
-- **live 模型未验证**：`LLM_MODE=mock`，`modelLiveVerified=false`。
-- **飞书未接入**：无长连接、无收发验证。
-- **未实现**：HTTP API、Worker 主循环、命令解析、故障注入补丁、案例与评测、压测。
+- **事件入口**：Alertmanager webhook、飞书群 @ 机器人、REST API
+- **持久化执行**：SKIP LOCKED 领取、租约 fencing、attempts、事务性 outbox（1/5/15/60/180s 退避）
+- **只读工具**（9 个）：指标、日志、链路、部署、代码检索/读取/diff、数据库 schema/锁
+- **证据优先诊断**：至少 2 条互补证据、必须有运行时证据、窗口/服务/引用校验；三态结论 diagnosed / inconclusive / no_anomaly
+- **预算**：16 次数据工具、2 次提交、8 次模型请求、180 秒截止
+- **飞书**：命令解析、受理卡、结果卡、白名单、失败重试不重跑模型
 
-## 快速开始
+## 快速开始（本机）
 
 ```bash
 npm ci
-cp .env.example .env      # 本地值；.env 不提交
-npm run doctor            # 环境与配置自检
-npm run lab:prepare       # 校验 Demo 版本并生成隔离 Compose（不需要 Docker engine）
-npm run build             # strict TypeScript 编译
-npm test                  # 单元测试（22）
-npm run smoke             # Pi 最小工具循环（faux provider，无网络）
-
-# 本地 PostgreSQL（免安装二进制，已放在 work/pg）
-npm run pg -- start       # 启动 127.0.0.1:5432
-npm run pg -- create-db   # 首次创建 piops 库
-npm run db:migrate        # 建表
-PIOPS_TEST_DATABASE_URL=postgres://piops:piops@127.0.0.1:5432/piops npm run test:integration
+cp .env.example .env          # 填 DATABASE_URL / API_BEARER_TOKEN / DEEPSEEK_API_KEY / FEISHU_*
+npm run pg -- start           # 本地 PostgreSQL 127.0.0.1:5432（免安装二进制）
+npm run pg -- create-db       # 首次
+npm run db:migrate
+npm run seed:deployments      # 登记基线部署
+npm run lab:up                # 25 容器演练环境 + 告警
+npm run api &
+npm run worker &
+npm run bot:feishu &
 ```
+
+## Docker 部署
+
+应用三件套（api / worker / bot）打成一个镜像，连宿主机数据库与 demo 网络：
+
+```bash
+docker network create piops-demo-net 2>/dev/null || true
+docker compose -f infra/compose.app.yaml up -d --build
+curl -s http://127.0.0.1:3000/health/ready
+```
+
+- worker 以只读方式挂载仓库（代码工具需要 git 历史），工作目录 /app/repo
+- 容器内通过 host.docker.internal 访问宿主机的 PostgreSQL / Prometheus / OpenSearch / Jaeger
+
+## 5 分钟演示
+
+```bash
+# 1. 注入"代码先行、迁移未执行"的故障
+node --import tsx lab/controller.ts inject --case=D04
+
+# 2. 发起一次排查（或直接在飞书群 @ 机器人）
+node --import tsx scripts/demo.ts          # 等价于在飞书群 @ 机器人
+
+# 3. 查看结论（或看飞书结果卡）
+node --import tsx scripts/incident-show.ts <incidentId>
+
+# 4. 恢复
+node --import tsx lab/controller.ts recover --case=D04
+```
+
+## 评测摘要（G5 首轮）
+
+| 方法 | 命中 | 准确率 | 平均成本 | 平均耗时 |
+|---|---|---|---|---|
+| agent | 7/10 | 70% | $0.0069 | 79s |
+| no-code | 10/10 | 100% | $0.0067 | 80s |
+| sop | 3/10 | 30% | $0.0020 | 60s |
+
+详见 bench/reports/combined-g5.md 与下文「G5 评测」。
 
 ## 目录
 

@@ -1,0 +1,9 @@
+node_modules
+dist
+vendor
+work
+bench
+tests
+.git
+.env
+*.log

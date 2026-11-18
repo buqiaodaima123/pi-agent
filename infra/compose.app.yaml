@@ -1,0 +1,57 @@
+name: piops-app
+
+# 应用三件套：api / worker / bot
+# 依赖：宿主机的 PostgreSQL(5432) 与 demo 网络 piops-demo-net
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: piops-agent:local
+    command: ["api"]
+    env_file: ../.env
+    environment: &common-env
+      DATABASE_URL: postgres://piops:piops@host.docker.internal:5432/piops
+      PROMETHEUS_URL: http://host.docker.internal:9090
+      OPENSEARCH_URL: http://host.docker.internal:9200
+      JAEGER_URL: http://host.docker.internal:16686
+      BUSINESS_DB_READONLY_URL: postgres://astronomy_user:astronomy_password@host.docker.internal:5433/astronomy_db?sslmode=disable
+    ports:
+      - "127.0.0.1:3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - piops-demo-net
+
+  worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: piops-agent:local
+    command: ["worker"]
+    working_dir: /app/repo
+    volumes:
+      - ..:/app/repo:ro
+    env_file: ../.env
+    environment: *common-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - piops-demo-net
+
+  bot:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: piops-agent:local
+    command: ["bot"]
+    env_file: ../.env
+    environment: *common-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - piops-demo-net
+
+networks:
+  piops-demo-net:
+    external: true

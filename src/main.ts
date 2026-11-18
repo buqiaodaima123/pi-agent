@@ -4,7 +4,7 @@ import { createPool } from "./storage/db.js";
 import { buildServer } from "./api/server.js";
 import { runWorker } from "./worker.js";
 
-type Role = "api" | "worker" | "all" | "capabilities";
+type Role = "api" | "worker" | "bot" | "all" | "capabilities";
 
 try {
   process.loadEnvFile();
@@ -58,6 +58,16 @@ if (role === "api" || role === "all") {
   console.error("[main] api listening on http://" + loaded.config.host + ":" + loaded.config.port);
 }
 
+if (role === "bot" || role === "all") {
+  if (!loaded.config.feishu.enabled) fail("FEISHU_ENABLED=false，无法启动飞书机器人");
+  const secret = process.env["FEISHU_APP_SECRET"] ?? "";
+  if (secret === "") fail("缺少 FEISHU_APP_SECRET");
+  const { FeishuBot } = await import("./feishu/bot.js");
+  const bot = new FeishuBot({ pool, appConfig: loaded.config, services: loaded.services, budgets: loaded.budgets, secret });
+  await bot.start();
+  console.error("[main] feishu bot started");
+}
+
 if (role === "worker" || role === "all") {
   void runWorker({ pool, config: loaded.config, rootDir, signal: controller.signal }).catch((error: Error) => {
     console.error("[main] worker crashed: " + error.message);
@@ -65,8 +75,8 @@ if (role === "worker" || role === "all") {
   });
 }
 
-if (role !== "api" && role !== "worker" && role !== "all") {
-  fail("未知角色：" + String(role) + "（可用：api/worker/all/capabilities）");
+if (role !== "api" && role !== "worker" && role !== "bot" && role !== "all") {
+  fail("未知角色：" + String(role) + "（可用：api/worker/bot/all/capabilities）");
 }
 
 controller.signal.addEventListener("abort", () => {

@@ -36,7 +36,8 @@
     "seed:deployments": "node --import tsx scripts/seed-baseline-deployments.ts",
     "bot:feishu": "node --import tsx scripts/feishu-bot.ts",
     "bench:run": "node --import tsx bench/runner.ts",
-    "bench:score": "node --import tsx bench/score.ts"
+    "bench:score": "node --import tsx bench/score.ts",
+    "demo": "node --import tsx scripts/demo.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
