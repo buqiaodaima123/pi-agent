@@ -174,6 +174,8 @@ async function prepare(): Promise<void> {
   if (spec.kind === "migration") return applyMigrationPrepare();
   if (spec.kind === "fault") return inject();
   if (spec.kind === "stop") return stopService();
+  if (spec.kind === "config") return applyConfigPrepare();
+  if (spec.kind === "recovered") return applyRecoveredPrepare();
   console.log("[prepare] " + caseId + "：切回基线镜像并生成正常流量");
   setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
@@ -181,6 +183,37 @@ async function prepare(): Promise<void> {
   recordDeployment(spec.baselineSha, spec.baselineImage, null);
   run("node", ["--import", "tsx", "lab/workload.ts", spec.workload ?? "normal", "25"]);
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703 残留错误");
+  await oracle();
+}
+
+async function applyConfigPrepare(): Promise<void> {
+  console.log("[prepare] " + caseId + "：把 checkout 的 PAYMENT_ADDR 指向错误端口");
+  const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
+  writeFileSync(
+    override,
+    "name: piops-demo\nservices:\n  checkout:\n    environment:\n      PAYMENT_ADDR: payment:50052\n",
+    "utf8",
+  );
+  run("docker", [...composeArgs([override]), "up", "-d", "--no-build", "checkout"]);
+  await new Promise((r) => setTimeout(r, 8_000));
+  if (spec.traffic !== undefined) {
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)], true);
+  }
+  await oracle();
+}
+
+async function applyRecoveredPrepare(): Promise<void> {
+  console.log("[prepare] " + caseId + "：先制造故障，再恢复，确保窗口内只有恢复后的正常流量");
+  if (spec.patchImage === undefined || spec.patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
+  const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
+  writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + spec.patchImage + "\n    pull_policy: never\n", "utf8");
+  run("docker", [...composeArgs([override]), "up", "-d", "--no-build", "product-catalog"]);
+  await waitFor(symptomPresent, 120_000, "故障症状出现");
+  run("docker", [...composeArgs(), "up", "-d", "--no-build", "product-catalog"]);
+  run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
+  await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
+  await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703");
+  recordDeployment(spec.baselineSha, spec.baselineImage, null);
   await oracle();
 }
 
@@ -303,6 +336,9 @@ async function recover(): Promise<void> {
   if (spec.kind === "stop") {
     const target = spec.service === "checkout" ? "payment" : spec.service;
     run("docker", ["start", "piops-demo-" + target + "-1"], true);
+  }
+  if (spec.kind === "config") {
+    run("docker", [...composeArgs(), "up", "-d", "--no-build", "checkout"], true);
   }
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
