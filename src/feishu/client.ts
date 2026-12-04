@@ -92,13 +92,14 @@ export async function getBotInfo(config: FeishuConfig): Promise<{ name: string; 
   return { name: res.bot?.app_name ?? "", openId: res.bot?.open_id ?? "" };
 }
 
-export async function sendCard(config: FeishuConfig, chatId: string, card: unknown): Promise<string> {
+export async function sendCard(config: FeishuConfig, chatId: string, card: unknown, notificationId?: string): Promise<string> {
   const token = await getTenantToken(config);
   const res = await request<{ code: number; msg: string; data?: { message_id: string } }>({
     method: "POST",
     path: "/open-apis/im/v1/messages?receive_id_type=chat_id",
     token,
-    body: { receive_id: chatId, msg_type: "interactive", content: JSON.stringify(card) },
+    body: { receive_id: chatId, msg_type: "interactive", content: JSON.stringify(card),
+      ...(notificationId === undefined ? {} : { uuid: notificationId }) },
   });
   if (res.code !== 0) throw new Error("FEISHU_SEND_FAILED: " + res.code + " " + res.msg);
   return res.data?.message_id ?? "";

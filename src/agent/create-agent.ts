@@ -1,5 +1,5 @@
 import { Agent, type AgentTool, type StreamFn } from "@earendil-works/pi-agent-core";
-import { createModels, type Model } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, createModels, type Model } from "@earendil-works/pi-ai";
 import { createFauxCore } from "@earendil-works/pi-ai/providers/faux";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
@@ -48,6 +48,20 @@ export interface CreateTroubleshooterArgs {
   /** 异构工具列表，沿用 pi-agent-core 对 Agent.tools 的容器类型。 */
   readonly tools: AgentTool<any>[];
   readonly systemPrompt: string;
+  readonly hooks?: Pick<NonNullable<ConstructorParameters<typeof Agent>[0]>,
+    "beforeToolCall" | "afterToolCall" | "transformContext" | "finishTurn">;
+}
+
+export function endModelRequest(model: Model<string>, reason: "aborted" | "error", message: string): ReturnType<typeof createAssistantMessageEventStream> {
+  const stream = createAssistantMessageEventStream();
+  const response = {
+    role: "assistant" as const, content: [], api: model.api, provider: model.provider, model: model.id,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: reason, errorMessage: message, timestamp: Date.now(),
+  };
+  stream.push({ type: "error", reason, error: response });
+  stream.end(response);
+  return stream;
 }
 
 /** G0 最小形状：一个 run 一个 Agent 实例，顺序执行工具。 */
@@ -60,5 +74,6 @@ export function createTroubleshooterAgent(args: CreateTroubleshooterArgs): Agent
     },
     streamFn: args.modelRuntime.streamFn,
     toolExecution: "sequential",
+    ...args.hooks,
   });
 }

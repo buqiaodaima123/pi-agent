@@ -1,0 +1,63 @@
+:root { color: #162729; background: #f0f4f2; font: 14px/1.5 Inter, "Microsoft Yahei", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.top { min-height: 68px; background: #102c2a; color: #e7fbf1; display: flex; align-items: center; justify-content: space-between; padding: 12px max(20px, calc((100vw - 1450px) / 2)); gap: 16px; }
+.brand { display: inline-flex; align-items: center; gap: 13px; color: inherit; text-decoration: none; font-size: 17px; font-weight: 650; white-space: nowrap; }
+.logo { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: #acf3ce; color: #102c2a; font: bold 24px Georgia, serif; }
+.divider { width: 1px; height: 18px; background: #53746c; }
+.controls { display: flex; gap: 8px; align-items: center; }
+.navigation { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; }
+.runbooks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.runbooks ol { margin: 0; padding-inline-start: 22px; }
+.runbooks li + li { margin-top: 5px; }
+.table-scroll { overflow-x: auto; }
+.eval table { border-collapse: collapse; text-align: left; width: 100%; min-width: 780px; }
+.eval th, .eval td { padding: 10px; border-bottom: 1px solid #e7efeb; }
+.eval th { color: #46615c; }
+.eval td small { display: block; }
+.top .ant-btn-text { color: #e7fbf1; }
+.top .ant-btn-text:hover { color: #fff !important; }
+main { max-width: 1450px; margin: 0 auto; padding: 32px 24px 56px; }
+h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -.02em; }
+h1, h3 { margin: 0; }
+h1 { font-size: 26px; }
+.workspace { display: grid; grid-template-columns: minmax(250px, 360px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.section-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.section-title .ant-select { min-width: 108px; }
+.inspection { min-width: 0; display: grid; gap: 14px; }
+.inspection .section-title { margin: 4px 0 0; }
+.inbox { min-width: 0; }
+.incident { width: 100%; display: grid; gap: 8px; margin-bottom: 8px; text-align: left; color: inherit; padding: 14px; background: #fff; border: 1px solid #d8e2de; border-radius: 8px; cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.incident:hover, .incident.selected { border-color: #0f7567; background: #edf9f2; }
+.incident.selected { box-shadow: inset 3px 0 #0f7567; }
+.incident:focus-visible { outline: 2px solid #075e57; outline-offset: 2px; }
+.incident-meta, .incident-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #46615c; }
+.incident-meta .ant-tag, .plain .ant-tag { margin-inline-end: 0; }
+.incident-footer, small { color: #576c69; font-size: 12px; }
+.pagination { justify-content: end; margin-top: 14px; }
+.case-header { padding: 24px; background: #e2f0e9; border-radius: 10px; border: 1px solid #c6ded3; min-width: 0; overflow-wrap: anywhere; }
+.case-header h2 { margin: 10px 0 16px; font-size: clamp(22px, 4vw, 34px); }
+.sign-in { margin: 8vh auto; max-width: 430px; }
+.sign-in h1 { margin-bottom: 20px; }
+.sign-in form, .diagnosis { display: grid; gap: 12px; }
+.sign-in .ant-btn { justify-self: start; }
+.diagnosis p, .diagnosis h4, .diagnosis ul { margin: 0; }
+.finding { border-top: 1px solid #e7efeb; padding-top: 10px; overflow-wrap: anywhere; }
+.references { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; }
+.plain { margin: 0; padding: 0; list-style: none; }
+.plain li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; min-width: 0; overflow-wrap: anywhere; }
+.plain li + li { border-top: 1px solid #e7efeb; }
+.plain li.action { display: block; }
+.plain li.action p { margin-block: 5px; }
+.evidence-link.ant-btn { height: auto; min-height: 25px; white-space: normal; text-align: left; display: inline; padding: 0; max-width: 100%; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f2; border-radius: 8px; padding: 12px; }
+dt { color: #46615c; font-weight: 600; }
+dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+main > .ant-alert { margin-bottom: 18px; }
+@media (max-width: 760px) {
+  main { padding: 20px 12px 36px; }
+  .top { padding: 12px; }
+  .brand { font-size: 14px; gap: 8px; }
+  .workspace { grid-template-columns: 1fr; }
+  .case-header { padding: 16px; }
+}

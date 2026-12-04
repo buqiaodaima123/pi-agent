@@ -1,0 +1,17 @@
+processors:
+  transform/piops_log_fields:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["http_legacy"], attributes["http"]) where attributes["http"] != nil and not IsMap(attributes["http"])
+          - delete_key(attributes, "http") where attributes["http_legacy"] != nil
+
+exporters:
+  opensearch:
+    logs_index: otel-logs-piops
+
+service:
+  pipelines:
+    logs:
+      processors: [resource_detection, memory_limiter, transform/sanitize_logs, transform/piops_log_fields]

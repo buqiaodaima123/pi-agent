@@ -29,14 +29,19 @@
     "incident:create": "node --import tsx scripts/incident-create.ts",
     "incident:show": "node --import tsx scripts/incident-show.ts",
     "api": "node --import tsx src/main.ts api",
+    "web": "vite --config web/vite.config.ts",
+    "web:build": "tsc -p web/tsconfig.json && vite build --config web/vite.config.ts",
     "worker": "node --import tsx src/main.ts worker",
     "test:contract": "vitest run tests/contract",
     "lab:collect-runtime": "node --import tsx lab/deployment-collector.ts",
+    "lab:collect-evidence": "node --import tsx lab/collect-evidence.ts",
     "case:run": "node --import tsx scripts/run-case.ts",
     "seed:deployments": "node --import tsx scripts/seed-baseline-deployments.ts",
     "bot:feishu": "node --import tsx scripts/feishu-bot.ts",
     "bench:run": "node --import tsx bench/runner.ts",
+    "bench:reachability": "node --import tsx bench/reachability.ts",
     "bench:score": "node --import tsx bench/score.ts",
+    "tokenizer:prepare": "node --import tsx scripts/prepare-tokenizer.ts",
     "demo": "node --import tsx scripts/demo.ts"
   },
   "dependencies": {
@@ -45,15 +50,23 @@
     "@earendil-works/pi-schema": "1.5.2",
     "@grpc/grpc-js": "^1.14.0",
     "@grpc/proto-loader": "^0.8.0",
+    "@huggingface/tokenizers": "0.2.0",
     "@larksuiteoapi/node-sdk": "1.76.0",
+    "antd": "^6.7.2",
     "fastify": "5.12.8",
-    "pg": "8.23.1"
+    "gpt-tokenizer": "3.4.0",
+    "pg": "8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
     "@types/pg": "^8.15.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
+    "vite": "^8.4.0",
     "vitest": "4.1.12"
   }
 }

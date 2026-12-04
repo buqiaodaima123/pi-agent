@@ -9,6 +9,7 @@ export interface IngestOptions {
   readonly configHash: string;
   readonly promptHash: string;
   readonly destinationId: string | null;
+  readonly relatedServices?: readonly string[];
 }
 
 export interface IngestResult {
@@ -22,6 +23,76 @@ export interface IngestResult {
 
 function payloadHash(input: IncidentInput): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+}
+
+interface IncidentRow { id: string; external_status: "open" | "resolved" }
+
+async function upsertIncident(client: pg.PoolClient, input: IncidentInput): Promise<IncidentRow> {
+  const result = await client.query<IncidentRow>(
+    `INSERT INTO incidents (incident_key, source, environment, service, symptom, severity, starts_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (incident_key) DO UPDATE SET updated_at = now()
+     RETURNING id, external_status`,
+    [incidentKey(input), input.source, input.environment, input.service, input.symptom, input.severity, input.externalAlert?.startsAt ?? input.observedAt],
+  );
+  if (result.rows[0] === undefined) throw new Error("incident upsert returned no row");
+  return result.rows[0];
+}
+
+async function attachAlert(
+  client: pg.PoolClient, input: IncidentInput, options: IngestOptions, alert: NonNullable<IncidentInput["externalAlert"]>,
+): Promise<{ incident: IncidentRow; episodeClosed: boolean }> {
+  const labels = input.labels as Record<string, unknown>;
+  const receiver = typeof labels.receiver === "string" ? labels.receiver : "";
+  const alertName = typeof labels.alertname === "string" ? labels.alertname : "";
+  const groupKey = typeof labels.alertmanager_group === "string" ? labels.alertmanager_group : null;
+  const key = episodeKey(input);
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [JSON.stringify([input.environment, receiver])]);
+  const existing = await client.query<IncidentRow & { alert_status: string }>(
+    `SELECT i.id, i.external_status, a.status AS alert_status
+     FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id WHERE a.episode_key = $1`, [key],
+  );
+  if (existing.rows[0]?.alert_status === "resolved" && alert.status === "firing") {
+    return { incident: existing.rows[0], episodeClosed: true };
+  }
+  let incident: IncidentRow | undefined = existing.rows[0];
+  if (incident === undefined && alert.status === "firing") {
+    const candidates = await client.query<IncidentRow>(
+      `SELECT i.id, i.external_status
+       FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
+       WHERE a.environment = $1 AND a.receiver = $2 AND a.service = ANY($3::text[])
+         AND a.status = 'firing' AND i.external_status = 'open'
+         AND a.starts_at BETWEEN $4::timestamptz - interval '5 minutes' AND $4::timestamptz + interval '5 minutes'
+         AND i.starts_at BETWEEN $4::timestamptz - interval '5 minutes' AND $4::timestamptz + interval '5 minutes'
+         AND (($5 <> '' AND a.alert_name = $5) OR ($6::text IS NOT NULL AND a.group_key = $6))
+       ORDER BY (a.service = $7) DESC, abs(extract(epoch FROM a.starts_at - $4::timestamptz)), i.id
+       LIMIT 1`,
+      [input.environment, receiver, [input.service, ...(options.relatedServices ?? [])], alert.startsAt, alertName, groupKey, input.service],
+    );
+    incident = candidates.rows[0];
+  }
+  incident ??= await upsertIncident(client, input);
+  await client.query(
+    `INSERT INTO incident_alerts (episode_key, incident_id, environment, receiver, service, alert_name, group_key, starts_at, ends_at, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     ON CONFLICT (episode_key) DO UPDATE SET status = EXCLUDED.status,
+       ends_at = COALESCE(EXCLUDED.ends_at, incident_alerts.ends_at), updated_at = now()`,
+    [key, incident.id, input.environment, receiver, input.service, alertName, groupKey, alert.startsAt,
+      alert.status === "resolved" ? alert.endsAt ?? input.window.end : null, alert.status],
+  );
+  if (alert.status === "resolved") {
+    const closed = await client.query(
+      `UPDATE incidents SET external_status = 'resolved',
+         resolved_at = COALESCE((SELECT max(ends_at) FROM incident_alerts WHERE incident_id = $1), $2),
+         updated_at = now()
+       WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM incident_alerts WHERE incident_id = $1 AND status = 'firing')`,
+      [incident.id, alert.endsAt ?? input.window.end],
+    );
+    if (closed.rowCount === 1) incident = { ...incident, external_status: "resolved" };
+  } else if (input.severity === "critical") {
+    await client.query("UPDATE incidents SET severity = 'critical', updated_at = now() WHERE id = $1", [incident.id]);
+  }
+  return { incident, episodeClosed: alert.status === "resolved" };
 }
 
 /**
@@ -43,25 +114,13 @@ export async function ingestIncident(pool: pg.Pool, input: IncidentInput, option
     const deliveryCount = receipt.rows[0]?.delivery_count ?? 1;
     const firstDelivery = deliveryCount === 1;
 
-    const incident = await client.query<{ id: string; external_status: string }>(
-      `INSERT INTO incidents (incident_key, source, environment, service, symptom, severity, starts_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (incident_key) DO UPDATE SET updated_at = now()
-       RETURNING id, external_status`,
-      [incidentKey(input), input.source, input.environment, input.service, input.symptom, input.severity, input.observedAt],
-    );
-    const incidentRow = incident.rows[0];
-    if (incidentRow === undefined) throw new Error("incident upsert returned no row");
-
-    if (status === "resolved") {
-      await client.query(
-        `UPDATE incidents SET external_status = 'resolved', resolved_at = now(), updated_at = now() WHERE id = $1`,
-        [incidentRow.id],
-      );
-      return { incidentId: incidentRow.id, runId: null, deduped: true, deliveryCount, externalStatus: "resolved" as const };
+    const attached = input.source === "alertmanager" && input.externalAlert !== undefined
+      ? await attachAlert(client, input, options, input.externalAlert)
+      : { incident: await upsertIncident(client, input), episodeClosed: false };
+    const incidentRow = attached.incident;
+    if (attached.episodeClosed) {
+      return { incidentId: incidentRow.id, runId: null, deduped: true, deliveryCount, externalStatus: incidentRow.external_status };
     }
-
-    // 迟到的 firing：事件已 resolved 时不重新打开
     if (incidentRow.external_status === "resolved") {
       return { incidentId: incidentRow.id, runId: null, deduped: true, deliveryCount, externalStatus: "resolved" as const };
     }
@@ -74,7 +133,7 @@ export async function ingestIncident(pool: pg.Pool, input: IncidentInput, option
       return { incidentId: incidentRow.id, runId: active.rows[0].id, deduped: true, deliveryCount, externalStatus: "open" as const };
     }
 
-    if (!firstDelivery && status === "firing" && deliveryCount > 1) {
+    if (!firstDelivery || input.source === "alertmanager") {
       // 同一 receipt 的重复投递：不新建 run
       const existing = await client.query<{ id: string }>(
         `SELECT id FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1`,
@@ -101,7 +160,7 @@ export async function ingestIncident(pool: pg.Pool, input: IncidentInput, option
       [
         incidentRow.id,
         nextSequence,
-        status === "firing" ? "alert" : "manual",
+        input.source === "alertmanager" ? "alert" : input.source === "benchmark" ? "benchmark" : "manual",
         JSON.stringify(input),
         input.window.start,
         input.window.end,

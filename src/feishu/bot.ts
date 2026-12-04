@@ -177,24 +177,25 @@ export class FeishuBot {
   private async notifyLoop(): Promise<void> {
     while (this.running) {
       try {
-        const item = await claimDueNotification(this.deps.pool, 30);
+        const item = await claimDueNotification(this.deps.pool, 30, this.deps.budgets.notifications.maxAttempts);
         if (item === null) {
           await new Promise((r) => setTimeout(r, 1_000));
           continue;
         }
         try {
           if (!item.destinationId.startsWith("oc_")) {
-            await markNotificationSent(this.deps.pool, item.id, "skipped-non-chat");
+            await markNotificationSent(this.deps.pool, item, null);
             continue;
           }
           const card = item.kind === "final" ? await this.renderFinal(item.payload) : await this.renderAccepted(item.payload);
-          const messageId = await sendCard(this.client, item.destinationId, card);
-          await markNotificationSent(this.deps.pool, item.id, messageId);
+          const messageId = await sendCard(this.client, item.destinationId, card, item.id);
+          await markNotificationSent(this.deps.pool, item, messageId);
           console.log("[bot] notified " + item.kind + " -> " + item.destinationId);
         } catch (error) {
           const permanent = /FEISHU_AUTH_FAILED|230002|chat not found|invalid receive_id/i.test(String(error));
           const outcome = await markNotificationFailure(this.deps.pool, {
             id: item.id,
+            attempts: item.attempts,
             error: String(error),
             maxAttempts: this.deps.budgets.notifications.maxAttempts,
             schedule: this.deps.budgets.notifications.backoffSeconds,
@@ -252,21 +253,21 @@ export class FeishuBot {
     if (run.status !== "completed") {
       return resultCard({ incidentId: run.incident_id, service: run.service, verdict: "inconclusive", mechanism: null, summary: "任务未完成", explanation: null, evidenceCount: 0, durationSeconds: null, costUsd: null, errorCode: run.error_code ?? run.status.toUpperCase() });
     }
-    return this.buildResultCard(run.incident_id, run.service);
+    return this.buildResultCard(run.incident_id, run.service, runId);
   }
 
-  private async buildResultCard(incidentId: string, service: string): Promise<unknown> {
+  private async buildResultCard(incidentId: string, service: string, runId?: string): Promise<unknown> {
     const diag = await this.deps.pool.query<{ payload: { verdict?: string; summary?: string; rootCause?: { mechanism?: string; explanation?: string } | null } }>(
-      "SELECT payload FROM diagnoses WHERE run_id = (SELECT id FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1)",
-      [incidentId],
+      "SELECT payload FROM diagnoses WHERE run_id = COALESCE($2::uuid, (SELECT id FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1))",
+      [incidentId, runId ?? null],
     );
     const usage = await this.deps.pool.query<{ usage_json: unknown; started_at: Date | null; finished_at: Date | null }>(
-      "SELECT usage_json, started_at, finished_at FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1",
-      [incidentId],
+      "SELECT usage_json, started_at, finished_at FROM analysis_runs WHERE incident_id = $1 AND ($2::uuid IS NULL OR id = $2) ORDER BY sequence DESC LIMIT 1",
+      [incidentId, runId ?? null],
     );
     const evidence = await this.deps.pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM evidence WHERE run_id = (SELECT id FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1)",
-      [incidentId],
+      "SELECT count(*)::int AS n FROM evidence WHERE run_id = COALESCE($2::uuid, (SELECT id FROM analysis_runs WHERE incident_id = $1 ORDER BY sequence DESC LIMIT 1))",
+      [incidentId, runId ?? null],
     );
     const payload = diag.rows[0]?.payload;
     if (payload === undefined) {

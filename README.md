@@ -1,263 +1,162 @@
 # PiOps Agent
 
-面向微服务故障排查的**只读** AI 助手：接收监控告警与飞书请求，关联指标、日志、调用链、部署版本与数据库状态，输出**带证据**的诊断与下一步建议。
+PiOps 是一个基于 Pi Agent SDK 的运维排障助手。它接收 Alertmanager 告警、飞书群内的排查请求或 REST API 创建的事件，在指定时间窗内查询指标、日志、调用链、部署版本、源码和数据库状态，生成带证据引用的结构化诊断。可以在 Web 工作台查看排查过程，也可以通过飞书接收诊断卡片。
 
-> 只读：所有工具都是查询类，不执行任何修复动作；诊断结论必须能追溯到具体证据。
+- **自主排查**。一个任务由一个 Agent 调查。Agent 根据候选假设、已有证据和审核缺口选择下一步查询。
+- **证据和结论**。取证记录包含来源、服务和时间窗。结论分为已定位（`diagnosed`）、证据不足（`inconclusive`）和未发现异常（`no_anomaly`）。
+- **执行约束**。只读工具受服务和数据范围约束，模型请求、Token、工具调用和执行时间均受预算限制。修复建议由人决定是否执行。
 
-## 项目状态
+## 快速开始
 
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| G1 | OpenTelemetry Demo 3.1.0 演练栈、告警链路、故障注入与恢复 | ✅ |
-| G2 | 领域契约、PostgreSQL 迁移、队列/租约/outbox、API | ✅ |
-| G3 | 开发案例 D01–D08（7 通过 / D02 记为案例环境问题）、SOP 基线 | ✅ |
-| G4 | 飞书长连接、命令、受理/结果卡片、告警自动推送、通知重试 | ✅ 真实验收 |
-| G5 | 三方法评测（agent / no-code / sop），5 个 T 案例 × 2 次 | ✅ 首轮 |
-| G6 | Dockerfile、compose、演示与文档 | ✅ |
+需要 **Node.js 22.19.0 或更高版本**、npm、Git 和一个独立的 PostgreSQL 数据库。运行完整 OpenTelemetry Demo 或使用下面的容器示例还需要 Docker Engine 和 Docker Compose。
 
-## 能力
+在项目根目录用 PowerShell 初始化环境。快速开始沿用示例中的 `LLM_MODE=mock` 和 `FEISHU_ENABLED=false`，用于验证 API 受理、任务入队和工作台。
 
-- **事件入口**：Alertmanager webhook、飞书群 @ 机器人、REST API
-- **持久化执行**：SKIP LOCKED 领取、租约 fencing、attempts、事务性 outbox（1/5/15/60/180s 退避）
-- **只读工具**（9 个）：指标、日志、链路、部署、代码检索/读取/diff、数据库 schema/锁
-- **证据优先诊断**：至少 2 条互补证据、必须有运行时证据、窗口/服务/引用校验；三态结论 diagnosed / inconclusive / no_anomaly
-- **预算**：16 次数据工具、2 次提交、8 次模型请求、180 秒截止
-- **飞书**：命令解析、受理卡、结果卡、白名单、失败重试不重跑模型
-
-## 快速开始（本机）
-
-```bash
+```powershell
 npm ci
-cp .env.example .env          # 填 DATABASE_URL / API_BEARER_TOKEN / DEEPSEEK_API_KEY / FEISHU_*
-npm run pg -- start           # 本地 PostgreSQL 127.0.0.1:5432（免安装二进制）
-npm run pg -- create-db       # 首次
+if (!(Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+```
+
+首次使用可以启动一个本地 PostgreSQL 容器。已有 PostgreSQL 时，创建独立的 `piops` 数据库，然后填写 `.env` 的 `DATABASE_URL`。下方使用的是本地开发账户。
+
+```powershell
+docker run -d --name piops-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=piops -e POSTGRES_PASSWORD=piops -e POSTGRES_DB=piops postgres:18.4
+```
+
+确认 PostgreSQL 已就绪，修改 `.env` 中的 `API_BEARER_TOKEN` 和 `ALERT_WEBHOOK_TOKEN`，然后运行迁移并启动 API。
+
+```powershell
 npm run db:migrate
-npm run seed:deployments      # 登记基线部署
-npm run lab:up                # 25 容器演练环境 + 告警
-npm run api &
-npm run worker &
-npm run bot:feishu &
+npm run api
 ```
 
-## Docker 部署
+另开终端启动 Web 工作台。
 
-应用三件套（api / worker / bot）打成一个镜像，连宿主机数据库与 demo 网络：
-
-```bash
-docker network create piops-demo-net 2>/dev/null || true
-docker compose -f infra/compose.app.yaml up -d --build
-curl -s http://127.0.0.1:3000/health/ready
+```powershell
+npm run web
 ```
 
-- worker 以只读方式挂载仓库（代码工具需要 git 历史），工作目录 /app/repo
-- 容器内通过 host.docker.internal 访问宿主机的 PostgreSQL / Prometheus / OpenSearch / Jaeger
-- 镜像**不含 git**（构建环境拉取 Debian 包失败），因此容器内 worker 的代码类工具不可用；代码检索请用本机 worker，或在容器内使用 no-code 方法。API 与飞书机器人不受影响。
+在浏览器打开工作台，输入 `API_BEARER_TOKEN`。API 默认使用 `3000` 端口，就绪接口会报告应用数据库连通性和遥测映射状态。 [Web 工作台](http://127.0.0.1:5173) · [API 就绪检查](http://127.0.0.1:3000/health/ready)
 
-## 5 分钟演示
+通过 API 创建演示事件，再用返回的 `incidentId` 查询它。
 
-```bash
-# 1. 注入"代码先行、迁移未执行"的故障
-node --import tsx lab/controller.ts inject --case=D04
-
-# 2. 发起一次排查（或直接在飞书群 @ 机器人）
-node --import tsx scripts/demo.ts          # 等价于在飞书群 @ 机器人
-
-# 3. 查看结论（或看飞书结果卡）
-node --import tsx scripts/incident-show.ts <incidentId>
-
-# 4. 恢复
-node --import tsx lab/controller.ts recover --case=D04
+```powershell
+npm run demo -- product-catalog
+npm run incident:show -- --id '替换为返回的 incidentId'
 ```
 
-## 评测摘要（G5 首轮）
+也可直接在工作台查看事件。这个步骤验证事件受理和任务入队，任务会等 Worker 领取。无需模型密钥即可运行 `npm run smoke`，验证脚本化的 Pi Agent 工具调用。
 
-| 方法 | 命中 | 准确率 | 平均成本 | 平均耗时 |
-|---|---|---|---|---|
-| agent | 7/10 | 70% | $0.0069 | 79s |
-| no-code | 10/10 | 100% | $0.0067 | 80s |
-| sop | 3/10 | 30% | $0.0020 | 60s |
+## 连接真实模型和运维数据
 
-详见 bench/reports/combined-g5.md 与下文「G5 评测」。
+### 模型与 Worker
+
+将 `LLM_MODE` 设置为 `live`，在 `.env` 中填写当前供应商支持的 `LLM_MODEL`。选择 `LLM_PROVIDER=anthropic` 时配置 `ANTHROPIC_API_KEY`，选择 `LLM_PROVIDER=deepseek` 时配置 `DEEPSEEK_API_KEY`。凭证保存在本地环境中。使用 DeepSeek V4 时可运行 `npm run tokenizer:prepare` 准备用于输入估算的词表。
+
+配置数据源并重新启动 API 后，在单独的终端运行 `npm run worker` 消费任务，再用 `npm run demo -- product-catalog` 创建排查请求。真实模型诊断可以在工作台中查看进度、假设、证据和结论。源码取证需要本地代码仓库中存在与部署记录对应的 Git 提交。
+
+运行编译产物时，先执行 `npm run build`，再用 `npm start -- api` 和 `npm start -- worker` 分别启动两个进程。
+
+### OpenTelemetry Demo
+
+可连接符合项目遥测映射的数据源，也可使用仓库提供的本地演练环境。首次使用演练环境时，将锁定的 Demo 版本克隆到 `vendor/opentelemetry-demo`。 [遥测映射](config/telemetry-mapping.json)
+
+```powershell
+git clone --branch 3.1.0 https://github.com/open-telemetry/opentelemetry-demo.git vendor/opentelemetry-demo
+npm run lab:prepare
+npm run lab:up -- full
+npm run seed:deployments
+```
+
+`lab:prepare` 会核对 Demo 提交与 [版本锁](config/versions.lock.json) 是否一致。Prometheus、OpenSearch 和 Jaeger 的地址可沿用 `.env.example`。要查询 Demo 商品库，将 `BUSINESS_DB_READONLY_URL` 设置为 `postgres://astronomy_user:astronomy_password@127.0.0.1:5433/astronomy_db?sslmode=disable`。接入其他环境时为业务库配置专用只读凭证。手动演练容器状态或历史锁等待时，在故障发生前另开终端运行 `npm run lab:collect-evidence`。
+
+演练环境通过 Prometheus 对 `frontend` 的 5xx 比例和 P95 延迟产生告警。要启用告警入站，将 `ALERT_WEBHOOK_TOKEN` 写入 Alertmanager 的本地挂载文件。API 需能从 Docker 容器访问，仓库配置中的地址为 `host.docker.internal:3000`。
+
+```powershell
+node --env-file=.env -e "const fs = require('node:fs'); const token = process.env.ALERT_WEBHOOK_TOKEN; if (!token) throw new Error('Missing ALERT_WEBHOOK_TOKEN'); fs.mkdirSync('work/lab', { recursive: true }); fs.writeFileSync('work/lab/alertmanager-token', token)"
+docker compose -f infra/compose.piops.yaml up -d alertmanager
+npm run lab:verify
+```
+
+演练结束后，在各终端用 Ctrl+C 停止本地进程。用 `npm run lab:down` 停止 Demo 并保留数据卷，用 `docker compose -f infra/compose.piops.yaml down` 停止 Alertmanager。如果使用了快速开始创建的 PostgreSQL 容器，可以用 `docker stop piops-db` 停止它，下次用 `docker start piops-db` 启动。
+
+### 飞书
+
+将 `FEISHU_ENABLED` 设置为 `true`，填写 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 和逗号分隔的 `FEISHU_ALLOWED_CHAT_IDS`。在飞书应用中启用机器人、订阅 `im.message.receive_v1` 长连接事件并将机器人加入白名单群。若要把默认告警通知发往指定群，填写白名单内的 `FEISHU_ALERT_CHAT_ID`。在 Worker 运行时，另开终端执行 `npm run bot:feishu`。
+
+| 群内命令 | 用途 |
+| --- | --- |
+| `排查 product-catalog 最近10分钟` | 创建排查请求，省略时间时默认最近 10 分钟 |
+| `查询 <事件编号>` | 查看排查状态或结论 |
+| `追问 <事件编号> <问题>` | 在同一事件下创建一次新的排查 |
+| `取消 <任务编号>` | 请求取消排队中或执行中的任务 |
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    Input["Alertmanager / 飞书 / REST API"] --> Queue[("PostgreSQL 事件与任务队列")]
+    Queue --> Worker["Worker 领取任务"]
+    Worker --> Agent["Pi Agent 与诊断约束"]
+    Agent <-->|"查询与返回证据"| Tools["只读取证工具"]
+    Agent --> Review["诊断审核"]
+    Review --> Result[("PostgreSQL 诊断与 Outbox")]
+    Result --> Web["API / Web 工作台"]
+    Result --> Bot["飞书 Bot"]
+```
+
+1. **接入与调度**。系统持久化事件，并按需创建带固定观察窗口的任务。Worker 从 PostgreSQL 队列领取任务，通过租约和心跳维持执行权。租约回收后，旧执行者无法提交结果。
+2. **调查与审核**。Agent 用只读工具验证假设，标注支持证据和反证。运行中会把关键证据、审核缺口和剩余预算反馈给 Agent。最终审核检查根因是否有直接证据、独立佐证及已妥善处理的关键反证。
+3. **结果与通知**。诊断、任务完成状态和所需的最终通知在同一事务中保存。飞书 Bot 从 Outbox 领取待发消息并按退避策略重试。告警是否恢复、排查是否完成、通知是否送达可以分别查看。
+
+演练入口使用 `lab` 环境，实际可查内容取决于登记的服务、依赖、部署版本和数据源覆盖范围。 [服务注册与白名单](config/services.json) · [资源上限](config/budgets.json)
+
+## REST API
+
+除健康检查外，管理接口使用 `Authorization: Bearer <API_BEARER_TOKEN>`。Alertmanager Webhook 使用单独的 `ALERT_WEBHOOK_TOKEN`。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /health/live`、`GET /health/ready` | 进程存活和应用就绪状态 |
+| `POST /v1/incidents` | 创建事件。需要 `Idempotency-Key` 请求头 |
+| `GET /v1/incidents`、`GET /v1/incidents/:id` | 列出事件或查看事件、任务与通知 |
+| `GET /v1/runs/:id` | 查看任务状态、诊断与调查记录 |
+| `GET /v1/runs/:id/events`、`GET /v1/runs/:id/stream` | 读取排查事件或通过 SSE 跟踪进度 |
+| `GET /v1/evidence/:id` | 查看诊断引用的证据 |
+| `POST /v1/incidents/:id/followups` | 提交后续问题并创建排查任务 |
+| `POST /v1/runs/:id/cancel` | 取消任务或请求中止正在进行的任务 |
+| `POST /v1/webhooks/alertmanager` | 接收触发与恢复告警 |
+
+如果 API 使用其他端口，运行演示脚本前设置 `PIOPS_API_URL`，启动 Vite 前在终端设置 `PIOPS_WEB_API`。 [完整的创建事件请求](scripts/demo.ts)
+
+## 测试与评测
+
+```text
+npm test
+npm run test:contract
+npm run build
+npm run web:build
+```
+
+真实遥测后端不可达时，契约测试会跳过对应的数据源用例。运行 `npm run test:integration` 前，将 `PIOPS_TEST_DATABASE_URL` 设置为专用测试库的连接地址。集成测试会运行迁移并清空相关测试表。Web 构建产物位于 `dist/web`。
+
+以下命令在本地 Demo 验证支付不可用、国际配送延迟和数据库锁等待。
+
+```powershell
+npm run bench:reachability -- --cases=T01,T03,T04
+npm run bench:run -- --cases=T01,T03,T04 --methods=sop,agent-plain,agent-previous,agent-review --repeats=1
+npm run bench:score -- --stdout
+```
+
+第一条命令在无模型的情况下检查真实数据源、工具和诊断审核。第二条命令要求 `LLM_MODE=live`，先做低成本模型预检，再让各组使用同一次故障和同一观察窗口。输出位于 `bench/results/`，供应商余额或可用性导致的阻塞单独记录。两条命令都会在 Demo 内注入并恢复故障。增加 T05（商品库缺列）前，需要准备 [案例定义](lab/cases.ts) 中指定的补丁镜像和源码提交。
 
 ## 目录
 
-```text
-config/        services / budgets / telemetry-mapping / versions.lock / model-pricing
-migrations/    001_init.sql（本应用库，不是业务故障补丁）
-src/domain/    incident / diagnosis / evidence（schema + 校验）
-src/storage/   db 连接池、ingest 事务去重、finish 事务
-src/queue/     领取、lease、heartbeat、回收
-src/notifications/ outbox 领取、退避、标记
-src/tools/     read_service_config（G0 契约示例）
-src/agent/     create-agent（Pi 1.5.2 接法）
-lab/           doctor、prepare、smoke、lock-versions、pg（本地数据库管理）
-scripts/       db-migrate
-tests/         unit（22）、integration（需 PG）
-```
-
-## 上游差异与兼容性说明
-
-1. `createModels()` 在 `@earendil-works/pi-ai@1.5.2` 中存在（`dist/models.d.ts:221`，由 `dist/index.d.ts` 再导出），按规格原样使用并通过 strict 编译。
-2. `tsconfig.json` 开启 `skipLibCheck: true`：`pi-ai` 依赖的 `@google/genai` 声明在无 DOM lib 的 Node 环境报 `RequestInfo/ErrorEvent` 等错误，属第三方 .d.ts 问题。
-3. mock 模式用 `@earendil-works/pi-ai/providers/faux`，**不得**作为真实模型能力验证。
-4. 集成测试在没有 `PIOPS_TEST_DATABASE_URL` 时输出 skipped，不使用内存 Map 冒充数据库。
-
-## 一页纸术语表（给不熟悉运维的读者）
-
-把系统想成一个夜班工厂：
-
-| 现实里的东西 | 工厂比喻 | 本项目里的名字 |
-|---|---|---|
-| 告警 | 火警铃 | Alertmanager / Prometheus 规则 |
-| 指标 | 电表（一段时间一个数） | Prometheus（OTLP 推送） |
-| 日志 | 监控录像里的文字记录 | OpenSearch，索引 `otel-logs-*` |
-| 调用链 | 行车记录仪（一次请求经过哪些服务） | Jaeger（base_path `/jaeger/ui`） |
-| 部署记录 | 施工记录（谁在什么时候改了什么） | 本应用 `deployments` 表 |
-| 代码 | 施工图纸 | git 仓库 + 具体 revision |
-| 数据库结构 | 仓库货架标签 | 业务库 `catalog.products` |
-| Agent | 只许看、不许碰的夜班工程师 | Pi Agent + 9 个只读工具 |
-| 一次排查 | 工程师写一份事故报告 | `analysis_runs` + `diagnoses` |
-| 证据 | 报告里引用的录像时间点 | `evidence` 表（程序生成 ID） |
-| 考试 | 故意制造故障看他判断得准不准 | D01–D08 开发案例 / T01–T12 保留案例 |
-| 标准答案 | 考卷答案 | `gold`（案例配置里，Agent 看不到） |
-| 教练示范动作 | 固定按 1→2→3 查 | SOP 基线（`bench/methods/sop.ts`） |
-
-三个最容易混淆的词：
-
-- **指标 / 日志 / 链路** 是三种不同角度的证据：电表看趋势、录像看原话、行车记录仪看请求路径。
-- **诊断结论** 只有三种：`diagnosed`（找到根因）、`inconclusive`（证据不够）、`no_anomaly`（其实没坏）。"其实没坏"比"找到根因"更难，因为模型天生爱编答案。
-- **SOP 基线** 不是另一个 AI，而是"同一个 AI + 固定查询顺序"，用来证明"让模型自由决定查什么"到底有没有用。
-
-## 已知偏离（按方案记录）
-
-1. **Alertmanager receiver** 使用 `host.docker.internal:3000`，而非容器网络地址；API 未容器化，G4 时改为服务名。
-2. **指标间隔** 为 OTLP push 的约 60s（未改成 10s），告警窗口相应放宽到 3m/2m。
-3. **Docker Hub 拉取**改用镜像站 `docker.m.daocloud.io`（本机 Hub 拉取失败），ghcr/quay 保持原样。
-4. **product-catalog 内存**由 20M 提升到 256M（上游 20M 在 Windows 下会 CPU 99% 卡死）。
-5. **D02 未通过（案例环境问题）**：`paymentUnreachable` 开关下仍观测到 payment 成功处理部分 Charge，导致模型看到混合证据而判 `inconclusive`。已定位为案例环境问题，不是模型能力问题；后续用真实停容器（T01）替代该场景。
-6. **环境坑（已记录）**：Docker Desktop 长跑后 `com.docker.backend` 可能占用上万个 `Bound` socket，耗尽 Windows 临时端口，表现为 `ENOBUFS`（连 PG 和模型 API 都失败）。处理方式：`docker desktop restart`（容器会按 restart 策略回来，Dify 等用户栈需要手动再停）。
-
-## 可靠性与取消（已实测）
-
-| 场景 | 结果 |
-|---|---|
-| 同一告警 **100 次并发**重复投递 | 1 个事件、1 个 run、99 次 `deduped=true`、receipt `delivery_count=100` |
-| **2 个 worker** 并发消费 | 5 条 run 均为 1 条 diagnosis、1 条 final outbox（已发送），无重复提交 |
-| **取消运行中任务** | 运行中 202 → 15 秒内 `cancelled`，diagnosis 0 条（agent 被中断，不再产出结论） |
-| **杀掉 worker 后重启** | 任务被回收重跑（attempts=2），最终 `completed`，仍只有 1 条 diagnosis |
-
-## G5 评测（首轮，5 个 T 案例）
-
-### 方法
-
-| 方法 | 定义 |
-|---|---|
-| `agent` | 模型自由决定查什么（当前主方案） |
-| `no-code` | 同 agent，但关闭代码类工具，并隐藏部署记录里的源码映射 |
-| `sop` | 固定顺序：指标 → 错误链路 → 单条链路 → 日志 → 部署 → 代码 → 数据库，最后让同一模型出结论 |
-
-### 结果（每案例 2 次，5 案例 × 3 方法 = 30 次）
-
-| 方法 | 命中 | 准确率 | 平均成本 | 平均耗时 |
-|---|---|---|---|---|
-| agent | 7/10 | 70% | $0.0069 | 79s |
-| no-code | 10/10 | 100% | $0.0067 | 80s |
-| sop | 3/10 | 30% | $0.0020 | 60s |
-
-数据：`bench/results/combined-g5.jsonl`，报告：`bench/reports/combined-g5.md`。
-
-### 关键发现
-
-1. **SOP 最便宜但最不准（30%）**：payment/shipping 这些服务不产日志，固定流程查不到关键证据，只能判 inconclusive；T05（表锁）它甚至判成 no_anomaly。
-2. **no-code 反而 100%**：关掉代码工具后，agent 不再被"代码看起来没问题/有问题"带偏，更依赖运行时证据；同时在 T07（正常）上不再过度诊断。
-3. **agent 的主要失分是过度保守**：T07 两次都判 `inconclusive`（应为 `no_anomaly`），T01 一次把依赖不可达判成 `other`。
-
-### 案例覆盖（2026-11-18 冻结）
-
-T01–T12 已按方案 §13.1 全部定义；agent 单次验证的有效结果是 **7 个通过、1 个保守未完成、2 个夹具无效、1 个待重跑、1 个未跑**。为避免把夹具问题算成模型失败，评测分母只取有效案例。
-
-| ID | 构造 | 结果 | 有效性 |
-|---|---|---|---|
-| T01 | 停 payment 容器 | 1/2 通过 | ✅ 有效 |
-| T02 | 停 quote 容器 | 均 `inconclusive` | ⚠️ 保守未完成（超时无 error span） |
-| T03 | shipping 10s + 混合地址 | 未跑新构造 | ⚠️ 无数据 |
-| T04 | 外部事务持表锁 | 准备失败 | ❌ 夹具无效（锁未稳定持有） |
-| T05 | marketing_title 补丁 | ✅ `schema_code_mismatch` | ✅ 有效 |
-| T06 | payment 地址错误 | ✅ `dependency_unavailable` | ✅ 有效 |
-| T07 | T05 + 无关 payment 发布 | ✅ 未归因 payment | ✅ 有效 |
-| T08 | T05 恢复后旧错误残留 | 不通过 | ❌ 夹具无效（冷启动尾巴） |
-| T09 | 数据源不可读 | ✅ `inconclusive` | ✅ 有效 |
-| T10 | 源码映射未知 | ✅ 定位缺列、未编造 commit | ✅ 有效 |
-| T11 | T01 + 日志超时 | ✅ 披露缺失仍定位 payment | ✅ 有效 |
-| T12 | 正常窗口 | `inconclusive` | ⚠️ 待按新窗口重跑 |
-
-**冻结声明**：本轮到此为止，不再逐案例调夹具。T02 记为"保守未完成"，T04/T08 记为"夹具无效、不计入分母"，T03/T12 记为"未完成验证"。
-
-### 局限（诚实记录）
-
-- 只覆盖 5 个 T 案例（方案要求 12 个），每案例 2 次（要求 3 次）；
-- 单模型（deepseek-flash）、单环境、单日数据，结论不宜外推；
-- T07 首轮因 oracle 窗口写成 15 分钟（把前一案例的残留算进来）全部准备失败，已修正为 3 分钟并重跑。
-- SOP 基线固定按 severity=ERROR 查日志，会漏掉 payment 的 warn 级关键证据，因此 30% 是**偏低的**；这条差异未修正，报告中已注明。
-
-## G4 飞书（已真实验收）
-
-### 配置
-
-在 `.env` 中配置：
-
-```bash
-FEISHU_ENABLED=true
-FEISHU_APP_ID=cli_xxx
-FEISHU_APP_SECRET=xxx
-FEISHU_ALLOWED_CHAT_IDS=oc_xxx   # 只响应这些群
-FEISHU_ALERT_CHAT_ID=oc_xxx      # 告警结果自动推送到这里
-```
-
-启动：`npm run bot:feishu`（长连接，无需公网 IP）。
-
-### 命令
-
-| 命令 | 作用 |
-|---|---|
-| `排查 <service> [最近N分钟]` | 发起排查，默认最近 10 分钟 |
-| `查询 <incidentId>` | 查看某次排查结论 |
-| `取消 <runId>` | 请求取消排队/运行中的任务 |
-
-### 验收记录（2026-11-18）
-
-| 场景 | 结果 |
-|---|---|
-| 群里 @ 机器人 → 受理卡 → 结果卡 | ✅ 事件 `b00c3a2a`，28s，`diagnosed/schema_code_mismatch`，$0.0063 |
-| Alertmanager 告警自动触发 | ✅ 事件 `98b18778`，结果卡自动进群 |
-| 重复投递同一告警 | ✅ 第二次 `deduped=true`，复用同一 run，不重复跑模型 |
-| 通知永久失败（无效 chat_id） | ✅ 标记 `failed`，attempts=1，未触发模型重跑 |
-| 通知瞬态失败退避 | ✅ attempts 1→2 时等待 1s→6s（含 jitter），符合 1/5/15/60/180 节奏 |
-| 查询命令 | ✅ `查询 b00c3a2a` 返回结果卡 |
-| 追问命令 | ✅ `追问 b00c3a2a ...` 新建 run `9617a8a1`，completed，1 条 diagnosis |
-| 取消命令 | ✅ `取消 10ff04af` 后 run 状态 `cancelled`、diagnosis 0 条 |
-
-### 已知限制
-
-- 使用飞书**测试企业**：应用只在测试企业内可见，群必须属于同一企业；
-- 机器人名称需在「应用能力 → 机器人 → 配置」里改，和「应用名称」是两个字段；
-- 长连接偶发 DNS 抖动（`getaddrinfo ENOTFOUND`）会自动重连，不影响通知发送（HTTP 走 IPv4）。
-
-## G3 案例进度
-
-| 案例 | 类型 | 状态 |
-|---|---|---|
-| D04 | 代码/库结构不匹配 | ✅ 真实模型诊断为 `schema_code_mismatch` |
-| D06 | 正常（没坏） | ✅ 判 `no_anomaly` |
-| D07 | 故障但日志/链路/DB 不可读 | ✅ 判 `inconclusive` |
-| D01 | 支付拒付（paymentFailure=100%） | ✅ 判 `diagnosed / other`（422，仅 gold 用户等级受影响） |
-| D03 | 国际运费慢 5 秒（intlShippingSlowdown） | ✅ 判 `diagnosed / dependency_latency` |
-| D05 | 商品库表锁（productCatalogLockContention） | ✅ 判 `diagnosed / database_lock` |
-| D08 | 已迁移 + 补丁版本运行正常 | ✅ 判 `no_anomaly` |
-| D02 | 支付不可达（paymentUnreachable） | ⚠️ 未通过：模型判 `inconclusive`。案例环境存在混合证据（checkout 的 Charge 失败，但 payment 仍处理了部分 Charge），待查第二调用源；不影响 G5 的 T 类案例（T01 用真实停容器，语义更干净） |
-
-## 致谢与来源
-
-- [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo) 3.1.0（Apache-2.0）作为演练业务应用。
-- [Pi](https://github.com/earendil-works/pi) 1.5.2 作为 Agent 运行时。
-- 工具边界与评测方法参考 HolmesGPT 与 AIOpsLab 的公开文档，未复制其代码。
+| 路径 | 内容 |
+| --- | --- |
+| [`src/agent/`](src/agent/) | Pi Agent 运行、上下文、预算和证据审核 |
+| [`src/tools/`](src/tools/) 与 [`src/adapters/`](src/adapters/) | 只读工具、范围约束和数据源适配 |
+| [`src/api/`](src/api/)、[`src/queue/`](src/queue/) 与 [`src/feishu/`](src/feishu/) | 接口、任务调度和飞书收发 |
+| [`migrations/`](migrations/) | PostgreSQL 数据库迁移 |
+| [`web/`](web/) | React 运维工作台 |
+| [`lab/`](lab/)、[`infra/`](infra/) 与 [`bench/`](bench/) | Demo 环境、故障演练和对照评测 |

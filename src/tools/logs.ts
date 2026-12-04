@@ -4,7 +4,7 @@ import type pg from "pg";
 import { searchLogs } from "../adapters/opensearch.js";
 import type { TelemetryMapping } from "../config.js";
 import { saveEvidence } from "../evidence/store.js";
-import { assertInScope, assertWindow, replyEmpty, replyError, replyOk, toAgentResult } from "./contracts.js";
+import { assertInScope, assertWindow, queryError, replyEmpty, replyOk, toAgentResult } from "./contracts.js";
 import type { ToolScope } from "./metrics.js";
 
 export const logParameters = obj({
@@ -47,6 +47,7 @@ export function createSearchLogsTool(deps: { pool: pg.Pool; mapping: TelemetryMa
           );
         }
         const evidence = await saveEvidence(deps.pool, {
+          maxRunBytes: deps.scope.maxEvidenceBytes,
           runId: deps.scope.runId,
           attemptId: deps.scope.attemptId,
           toolCallId,
@@ -59,17 +60,12 @@ export function createSearchLogsTool(deps: { pool: pg.Pool; mapping: TelemetryMa
           window: { start: params.start, end: params.end },
           source: { backend: "opensearch", queryHash: result.queryHash },
           summary: params.service + " 日志命中 " + result.total + " 条；样本：" + result.hits.slice(0, 2).map((h) => h.body.slice(0, 80)).join(" | "),
-          facts: { total: result.total, hits: result.hits.slice(0, 5) },
+          facts: { indexPattern: result.indexPattern, total: result.total, hits: result.hits.slice(0, 5) },
           truncated: result.truncated,
         });
         return toAgentResult(replyOk({ total: result.total, hits: result.hits.slice(0, 10) }, [evidence.id], result.truncated));
       } catch (error) {
-        const message = (error as Error).message;
-        if (message.startsWith("OUT_OF_SCOPE")) return toAgentResult(replyError("OUT_OF_SCOPE", message));
-        if (message.startsWith("INVALID_ARGUMENT")) return toAgentResult(replyError("INVALID_ARGUMENT", message));
-        if (message.startsWith("DATA_NOT_READY")) return toAgentResult(replyError("DATA_NOT_READY", message));
-        if (message.includes("timeout")) return toAgentResult(replyError("TIMEOUT", message, true));
-        return toAgentResult(replyError("BACKEND_UNAVAILABLE", message, true));
+        return toAgentResult(queryError(error));
       }
     },
   };

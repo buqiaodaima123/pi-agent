@@ -48,7 +48,7 @@ export function searchCode(repo: CodeRepository, revision: string, query: string
   for (const prefix of paths) {
     let out = "";
     try {
-      out = execFileSync("git", ["-C", repo.root, "grep", "-n", "-F", "-e", query, revision, "--", prefix], {
+      out = execFileSync("git", ["-C", repo.root, "--literal-pathspecs", "grep", "-n", "-F", "-e", query, revision, "--", prefix], {
         encoding: "utf8",
         timeout: 15_000,
         maxBuffer: 8 * 1024 * 1024,
@@ -71,11 +71,14 @@ export function searchCode(repo: CodeRepository, revision: string, query: string
 export function diffCode(repo: CodeRepository, fromRevision: string, toRevision: string, path?: string, maxLines = 200): { text: string; truncated: boolean } {
   assertRevision(fromRevision);
   assertRevision(toRevision);
-  const args = ["-C", repo.root, "diff", "--unified=3", fromRevision, toRevision];
+  const args = ["-C", repo.root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=3", fromRevision, toRevision];
+  if (repo.allowedPaths.length === 0) throw new Error("OUT_OF_SCOPE: 服务没有允许读取的源码路径");
   if (path !== undefined) {
     const safe = normalizePath(path);
     assertAllowed(repo, safe);
     args.push("--", safe);
+  } else {
+    args.push("--", ...repo.allowedPaths);
   }
   const out = execFileSync("git", args, { encoding: "utf8", timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
   const lines = out.split(/\r?\n/);

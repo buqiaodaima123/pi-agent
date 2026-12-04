@@ -1,0 +1,16 @@
+{"case":"T01","method":"sop","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T01","method":"agent-plain","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T01","method":"agent-previous","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T01","method":"agent-review","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T03","method":"sop","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T03","method":"agent-plain","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T03","method":"agent-previous","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T03","method":"agent-review","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T04","method":"sop","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T04","method":"agent-plain","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T04","method":"agent-previous","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T04","method":"agent-review","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T05","method":"sop","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T05","method":"agent-plain","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T05","method":"agent-previous","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}
+{"case":"T05","method":"agent-review","repeat":1,"status":"provider_blocked","error":"provider_balance","match":null,"fixtureVerified":null,"diagnosisExecuted":false}

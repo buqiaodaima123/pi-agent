@@ -61,6 +61,7 @@ export async function finishRun(pool: pg.Pool, options: FinishOptions): Promise<
       [options.runId, options.leaseToken],
     );
 
+    if (options.usage["destinationId"] === null) return { completed: true, outboxIds: [] };
     const outbox = await client.query<{ id: string }>(
       `INSERT INTO notification_outbox (run_id, kind, destination_id, payload, status)
        VALUES ($1, 'final', $2, $3, 'pending')

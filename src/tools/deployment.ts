@@ -21,9 +21,14 @@ export function createGetDeploymentTool(deps: { pool: pg.Pool; scope: ToolScope 
     execute: async (toolCallId, params: DeploymentArgs) => {
       try {
         assertInScope(params.service, deps.scope.allowedServices);
+        const at = Date.parse(params.at);
+        if (!Number.isFinite(at) || at < Date.parse(deps.scope.window.start) - 3_600_000 || at > Date.parse(deps.scope.window.end)) {
+          return toAgentResult(replyError("OUT_OF_SCOPE", "部署查找时间须在本轮观察窗口或此前一小时内"));
+        }
         const record = await getDeploymentAt(deps.pool, params.service, params.at);
         if (record === null) return toAgentResult(replyEmpty({ service: params.service, at: params.at }));
         const evidence = await saveEvidence(deps.pool, {
+          maxRunBytes: deps.scope.maxEvidenceBytes,
           runId: deps.scope.runId, attemptId: deps.scope.attemptId, toolCallId, tool: "get_deployment",
           kind: "deployment", service: params.service, environment: deps.scope.environment,
           observedAt: new Date().toISOString(), temporalScope: "current_only",

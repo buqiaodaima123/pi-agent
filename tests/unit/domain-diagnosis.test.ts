@@ -54,6 +54,23 @@ function baseDiagnosis(overrides: Partial<Diagnosis> = {}): Diagnosis {
 }
 
 describe("diagnosis 校验", () => {
+  it("用 OTel 结构化错误里的缺列名称核对独立源码，拒绝不匹配的列", () => {
+    const log = { ...evidence("e1", "log"), facts: { hits: [{ body: "get product failed",
+      attributes: { error: "pq: column p.display_name does not exist at position 2:25 (42703)" } }] } };
+    const code = { ...evidence("e2", "code"), source: { backend: "git", queryHash: "q2", revision: "sha" },
+      facts: { text: "SELECT p.display_name FROM catalog.products p" } };
+    const draft = baseDiagnosis();
+    const diagnosis = { ...draft, rootCause: { ...draft.rootCause!, hypothesisId: "H1" } };
+    const context = { ...ctx([log, code]), investigation: { hypotheses: [{
+      id: "H1", service: "product-catalog", mechanism: "schema_code_mismatch" as const, claim: "部署代码查缺列", revision: 1,
+      assessments: [{ evidenceId: "e1", relation: "supports" as const, reason: "缺列日志" },
+        { evidenceId: "e2", relation: "supports" as const, reason: "部署代码使用该列" }],
+    }], probes: [] } };
+    expect(validateDiagnosis(diagnosis, context).ok).toBe(true);
+    expect(validateDiagnosis(diagnosis, { ...context, evidence: [log, { ...code, facts: { text: "SELECT p.price FROM catalog.products p" } }] })
+      .issues.some((issue) => issue.keyword === "corroboration")).toBe(true);
+  });
+
   it("两类互补证据的根因通过", () => {
     const result = validateDiagnosis(baseDiagnosis(), ctx([evidence("e1", "log"), evidence("e2", "database")]));
     expect(result.ok).toBe(true);
@@ -97,12 +114,25 @@ describe("diagnosis 校验", () => {
       baseDiagnosis({
         verdict: "no_anomaly",
         rootCause: null,
-        findings: [{ statement: "窗口内请求成功率正常", assessment: "observed", evidenceIds: ["m1"] }],
+        findings: [{ statement: "窗口内请求成功率正常", assessment: "observed", evidenceIds: ["m1", "m2"] }],
         nextActions: [],
       }),
-      ctx([evidence("m1", "metric")]),
+      ctx([
+        { ...evidence("m1", "metric"), facts: { metric: "http_error_rate", max: 0, sampleCount: 4, coveredWindow: true } },
+        { ...evidence("m2", "metric"), facts: { metric: "http_request_rate", min: 2, coveredWindow: true } },
+      ]),
     );
     expect(withMetric.ok).toBe(true);
+  });
+
+  it("查到了错误链路，即使没有引用，也不能提交 no_anomaly", () => {
+    const healthy = { ...evidence("t1", "trace"), tool: "find_traces", facts: { traces: [{ error: false }, { error: false }] } };
+    const diagnosis = baseDiagnosis({ verdict: "no_anomaly", rootCause: null, nextActions: [],
+      findings: [{ statement: "抽样链路成功", assessment: "observed", evidenceIds: ["t1"] }] });
+    expect(validateDiagnosis(diagnosis, ctx([healthy])).ok).toBe(true);
+    expect(validateDiagnosis(diagnosis, ctx([
+      healthy, { ...evidence("t2", "trace"), facts: { spans: [{ error: true }] } },
+    ])).ok).toBe(false);
   });
 
   it("只有 deployment + code 证据时拒绝（缺运行时证据）", () => {
@@ -115,5 +145,11 @@ describe("diagnosis 校验", () => {
     const result = validateDiagnosis(baseDiagnosis(), ctx([evidence("e1", "log", "payment"), evidence("e2", "database")]));
     expect(result.ok).toBe(false);
     expect(result.issues.some((issue) => issue.keyword === "scope")).toBe(true);
+  });
+
+  it("无关服务的运行证据与部署版本不能拼成根因", () => {
+    const result = validateDiagnosis(baseDiagnosis(), ctx([evidence("e1", "log", "checkout"), evidence("e2", "deployment")]));
+    expect(result.ok).toBe(false);
+    expect(result.issues.some((issue) => issue.keyword === "service_link")).toBe(true);
   });
 });

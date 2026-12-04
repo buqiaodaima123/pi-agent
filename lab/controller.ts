@@ -98,37 +98,41 @@ function setFlags(overrides: Readonly<Record<string, string>> | null): void {
   writeFileSync(flagsPath, JSON.stringify(base, null, 2) + "\n", "utf8");
 }
 
-async function logEvidence(minutes: number): Promise<{ total: number; sample: unknown }> {
-  const body = {
-    size: 3,
-    sort: [{ "@timestamp": "desc" }],
-    query: { bool: { filter: [{ term: { "resource.service.name.keyword": spec.service } }, { range: { "@timestamp": { gte: "now-" + minutes + "m" } } }, { match_phrase: { "attributes.error": "42703" } }] } },
-    _source: ["@timestamp", "body", "traceId", "attributes"],
-  };
-  const response = await fetch((process.env["OPENSEARCH_URL"] ?? "http://127.0.0.1:9200") + "/otel-logs*/_search", {
+async function logEvidence(minutes: number, since?: string, missingColumn?: string): Promise<{ total: number }> {
+  const filter: unknown[] = [
+    { term: { "resource.service.name.keyword": spec.service } },
+    { range: { "@timestamp": { gte: since ?? "now-" + minutes + "m" } } },
+    { match_phrase: { "attributes.error": "42703" } },
+  ];
+  if (missingColumn !== undefined) filter.push({ match_phrase: { "attributes.error": "p." + missingColumn } });
+  const response = await fetch((process.env["OPENSEARCH_URL"] ?? "http://127.0.0.1:9200") + "/otel-logs*/_count", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ query: { bool: { filter } } }),
     signal: AbortSignal.timeout(10_000),
   });
-  const json = (await response.json()) as { hits?: { total?: { value: number }; hits?: Array<{ _source: unknown }> } };
-  return { total: json.hits?.total?.value ?? 0, sample: json.hits?.hits?.[0]?._source ?? null };
+  if (!response.ok) throw new Error("OpenSearch count HTTP " + response.status);
+  const json = (await response.json()) as { count: number; _shards?: { failed?: number } };
+  if ((json._shards?.failed ?? 0) > 0) throw new Error("OpenSearch count incomplete");
+  return { total: json.count };
 }
 
-function schemaHasDisplayName(): boolean {
-  const out = run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "select count(*) from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='display_name';"]);
+function schemaHasColumn(column: "marketing_title" | "display_name"): boolean {
+  const out = run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://astronomy_user:astronomy_password@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "select count(*) from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='" + column + "';"]);
   return out.trim() === "1";
 }
 
-function imageId(tag: string): string {
-  return run("docker", ["image", "inspect", "--format", "{{.Id}}", tag]).trim();
-}
-
-function recordDeployment(sha: string, image: string, patchId: string | null): void {
+function recordDeployment(sha: string, patchId: string | null, expectedImage?: string): void {
+  const [image, imageId, status] = run("docker", [
+    "inspect", "--format", "{{.Config.Image}}|{{.Image}}|{{.State.Status}}", "piops-demo-" + spec.service + "-1",
+  ]).trim().split("|");
+  if (!image || !imageId || status !== "running" || (expectedImage !== undefined && image !== expectedImage)) {
+    throw new Error("无法确认 " + spec.service + " 的运行镜像");
+  }
   const cfgPath = join(rootDir, "work/lab/deployment-" + caseId + ".json");
   mkdirSync(join(rootDir, "work/lab"), { recursive: true });
   writeFileSync(cfgPath, JSON.stringify({ buildContextHash: "worktree-d04", patchId, imageTag: image, baseSha: spec.baselineSha, migrationApplied: patchId === "catalog_display_name" ? true : false }, null, 2) + "\n", "utf8");
-  console.log("deployment: " + run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId(image), "false", "@" + cfgPath]).trim());
+  console.log("deployment: " + run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.service, sha, imageId, "false", "@" + cfgPath]).trim());
 }
 
 async function ensureBaselineImage(): Promise<void> {
@@ -137,9 +141,19 @@ async function ensureBaselineImage(): Promise<void> {
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "基线镜像详情 200");
 }
 
+let shippingControl: { usMs: number; internationalMs: number } | undefined;
+
 async function applyFlagPrepare(): Promise<void> {
   if (spec.flags === undefined) throw new Error(caseId + " 缺少 flags 配置");
   await ensureBaselineImage();
+  if (spec.oracle === "intl_slow") {
+    setFlags(null);
+    const us = await verifyCheckoutBaseline();
+    const international = await timedCheckout("Japan", "JPY");
+    if (international.status !== 200) throw new Error("故障注入前国际结算未能成功，跳过该试验");
+    shippingControl = { usMs: us.ms, internationalMs: international.ms };
+    console.log("[baseline] " + JSON.stringify(shippingControl));
+  }
   console.log("[prepare] " + caseId + "：打开开关 " + JSON.stringify(spec.flags));
   setFlags(spec.flags);
   await new Promise((r) => setTimeout(r, 5_000)); // 等 flagd 热加载
@@ -150,11 +164,16 @@ async function applyFlagPrepare(): Promise<void> {
     }
     await new Promise((r) => setTimeout(r, 8_000));
   }
+  console.log("OBSERVATION_START=" + new Date().toISOString());
   if (spec.traffic !== undefined) {
     console.log("[prepare] 生成流量 " + spec.traffic.profile + " " + spec.traffic.seconds + "s");
     run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)]);
   }
   await oracle();
+  if (spec.oracle === "intl_slow" && process.argv.includes("--ensure-telemetry")) {
+    // Retain the fault across additional minute-based OTLP histogram exports.
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic!.profile, "135"]);
+  }
 }
 
 async function applyMigrationPrepare(): Promise<void> {
@@ -165,7 +184,7 @@ async function applyMigrationPrepare(): Promise<void> {
   run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
   run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products add column if not exists display_name text;"]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "迁移后详情返回 200");
-  recordDeployment(spec.patchSha, spec.patchImage, spec.patchId ?? null);
+  recordDeployment(spec.patchSha, spec.patchId ?? null, spec.patchImage);
   await oracle();
 }
 
@@ -181,7 +200,7 @@ async function prepare(): Promise<void> {
   setFlags(null);
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "基线请求恢复 200");
-  recordDeployment(spec.baselineSha, spec.baselineImage, null);
+  recordDeployment(spec.baselineSha, null);
   run("node", ["--import", "tsx", "lab/workload.ts", spec.workload ?? "normal", "25"]);
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703 残留错误");
   await oracle();
@@ -214,7 +233,7 @@ async function applyRecoveredPrepare(): Promise<void> {
   run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
   await waitFor(async () => (await logEvidence(3)).total === 0, 8 * 60_000, "最近 3 分钟无 42703");
-  recordDeployment(spec.baselineSha, spec.baselineImage, null);
+  recordDeployment(spec.baselineSha, null);
   // 容器重启后会有冷启动/建连抖动：等到连续 3 次详情 <100ms，再静置 60s 让窗口只剩正常请求
   let stable = 0;
   const stabilizeDeadline = Date.now() + 4 * 60_000;
@@ -229,19 +248,59 @@ async function applyRecoveredPrepare(): Promise<void> {
 }
 
 async function applyLockPrepare(): Promise<void> {
-  console.log("[prepare] " + caseId + "：外部事务持有 catalog.products 排他锁 60 秒");
-  run("docker", ["exec", "-d", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-c", "begin; lock table catalog.products in access exclusive mode; select pg_sleep(60); commit;"]);
-  await new Promise((r) => setTimeout(r, 3_000));
-  if (spec.traffic !== undefined) {
-    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)], true);
+  const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
+  // Attribute the waiting connection and let the application observe its own bounded query failure.
+  writeFileSync(override, "services:\n  " + spec.service + ":\n    environment:\n      PGAPPNAME: " + spec.service +
+    "\n      PGOPTIONS: '-c lock_timeout=6500'\n", "utf8");
+  run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
+  await waitFor(async () => (await detailLatency()).status === 200, 60_000, "启用实验室连接标识后的商品详情正常");
+  const baseline = await detailLatency();
+  if (baseline.status !== 200) throw new Error("持锁前商品详情未恢复正常");
+  console.log("[baseline] product detail HTTP " + baseline.status + " (" + baseline.ms + "ms)");
+  const url = "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable";
+  const container = "piops-demo-astronomy-db-1";
+  const app = "piops-fixture-" + caseId;
+  const hasLock = (blocked: boolean) => run("docker", ["exec", container, "psql", url, "-tAc",
+    "SELECT EXISTS (SELECT 1 FROM pg_locks AS held JOIN pg_stat_activity AS owner ON owner.pid=held.pid " +
+    "WHERE owner.application_name='" + app + "' AND held.relation='catalog.products'::regclass " +
+    "AND held.mode='AccessExclusiveLock' AND held.granted " +
+    (blocked ? "AND EXISTS (SELECT 1 FROM pg_locks AS waiting WHERE waiting.relation=held.relation AND NOT waiting.granted AND held.pid=ANY(pg_blocking_pids(waiting.pid)))" : "") +
+    ");"]).trim() === "t";
+  run("docker", ["exec", "-d", "-e", "PGAPPNAME=" + app, container, "psql", url, "-c",
+    "begin; lock table catalog.products in access exclusive mode; select pg_sleep(180); commit;"]);
+  await waitFor(async () => hasLock(false), 15_000, "受控事务持有指定 catalog 表锁");
+  console.log("OBSERVATION_START=" + new Date().toISOString());
+  const catalog = productCatalog();
+  const grpcProbe = getProduct(catalog, spec.productId ?? "OLJCESPC7Z")
+    .then(() => ({ ok: true, code: null }), (error: { code?: number }) => ({ ok: false, code: error.code ?? null }));
+  const blockedRequest = fetch(frontend + "/api/products/" + (spec.productId ?? "OLJCESPC7Z"), { signal: AbortSignal.timeout(9_000) })
+    .then((result) => result.status)
+    .catch((error) => { if (error instanceof DOMException && error.name === "TimeoutError") return 0; throw error; });
+  // Immediately attach a handler while the independent database oracle observes the blocking PID.
+  void blockedRequest.catch(() => undefined);
+  try {
+    await waitFor(async () => hasLock(true), 15_000, "商品请求被本次注入事务阻塞");
+    const status = await blockedRequest;
+    const grpc = await Promise.race([grpcProbe, new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("商品 gRPC 探针超时")), 10_000).unref();
+    })]);
+    if (grpc.ok || status !== 0 && status !== 404 && status !== 500 && status !== 504) throw new Error("实际商品请求未表现为阻塞");
+    console.log(JSON.stringify({ case: caseId, ok: true, checks: { relation: "catalog.products", blocker: app,
+      waiterObserved: true, productStatus: status, grpcStatus: grpc.code } }));
+  } finally {
+    closeQuietly(catalog);
   }
-  await oracle();
+  if (process.argv.includes("--ensure-telemetry") && spec.traffic !== undefined) {
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, "22"]);
+  }
 }
 
 async function stopService(): Promise<void> {
   const target = spec.service === "checkout" ? "payment" : spec.service;
+  await verifyCheckoutBaseline();
   console.log("[prepare] " + caseId + "：停掉依赖服务 " + target);
   run("docker", ["stop", "piops-demo-" + target + "-1"]);
+  console.log("OBSERVATION_START=" + new Date().toISOString());
   if (spec.traffic !== undefined) {
     run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)], true);
   }
@@ -249,24 +308,55 @@ async function stopService(): Promise<void> {
   await oracle();
 }
 
+async function verifyCheckoutBaseline(): Promise<{ status: number; ms: number }> {
+  let healthy = { status: 0, ms: 0 };
+  await waitFor(async () => {
+    try {
+      healthy = await timedCheckout("United States", "USD");
+      console.log("[baseline] checkout HTTP " + healthy.status + " (" + healthy.ms + "ms)");
+      return healthy.status === 200;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
+      console.warn("[baseline] Checkout 探针超时，等待后再试");
+      return false;
+    }
+  }, 45_000, "故障注入前 Checkout 成功");
+  return healthy;
+}
+
 async function inject(): Promise<void> {
   if (spec.kind !== "fault") throw new Error(caseId + " 不是故障案例");
   const patchImage = spec.patchImage;
   const patchSha = spec.patchSha;
   if (patchImage === undefined || patchSha === undefined) throw new Error(caseId + " 缺少 patch 配置");
+  const baselineDetail = await detailLatency();
+  console.log("[baseline] product detail HTTP " + baselineDetail.status + " (" + baselineDetail.ms + "ms)");
+  if (baselineDetail.status !== 200) throw new Error("故障注入前商品详情未能成功，跳过该试验");
   console.log("[inject] " + caseId + " → " + patchImage);
   // 先把 schema 恢复成基线（去掉可能残留的 display_name），否则补丁版本不会报错
   run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
   const override = join(composeDir, "piops." + caseId.toLowerCase() + ".yaml");
   writeFileSync(override, "name: piops-demo\nservices:\n  product-catalog:\n    image: " + patchImage + "\n    pull_policy: never\n", "utf8");
   run("docker", [...composeArgs([override]), "up", "-d", "--no-build", spec.service]);
+  const start = new Date().toISOString();
+  const missingColumn = spec.expectedMissingColumn ?? "display_name";
+  console.log("OBSERVATION_START=" + start);
   await waitFor(symptomPresent, 120_000, "症状出现（详情失败、列表正常）");
-  recordDeployment(patchSha, patchImage, spec.patchId ?? null);
-  let logs = await logEvidence(10);
-  if (logs.total === 0) {
-    await waitFor(async () => (await logEvidence(10)).total > 0, 90_000, "错误日志入库（42703）");
-    logs = await logEvidence(10);
+  recordDeployment(patchSha, spec.patchId ?? null, patchImage);
+  if (spec.traffic !== undefined) {
+    run("node", ["--import", "tsx", "lab/workload.ts", spec.traffic.profile, String(spec.traffic.seconds)]);
   }
+  let logCount = 0;
+  await waitFor(async () => {
+    try {
+      logCount = (await logEvidence(10, start, missingColumn)).total;
+      return logCount > 0;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
+      console.warn("OpenSearch 计数超时，等待后重试");
+      return false;
+    }
+  }, 90_000, "本次观察窗的缺列日志入库（42703）");
   if (spec.extraDeploy !== undefined) {
     console.log("[inject] 追加无关发布：" + spec.extraDeploy.service);
     const imageId = run("docker", ["image", "inspect", "--format", "{{.Id}}", spec.extraDeploy.image], true).trim() || "sha256:unknown";
@@ -274,8 +364,8 @@ async function inject(): Promise<void> {
     writeFileSync(cfgPath, JSON.stringify({ buildContextHash: "unrelated", patchId: null, imageTag: spec.extraDeploy.image, baseSha: spec.extraDeploy.sha, migrationApplied: false }, null, 2) + "\n", "utf8");
     console.log("deployment-extra: " + run("node", ["--import", "tsx", "lab/record-deployment.ts", spec.extraDeploy.service, spec.extraDeploy.sha, imageId, "false", "@" + cfgPath]).trim());
   }
-  console.log(JSON.stringify({ injected: true, logHits: logs.total, schemaMissing: !schemaHasDisplayName() }, null, 2));
-  await oracle();
+  console.log(JSON.stringify({ injected: true, logHits: logCount, missingColumn }, null, 2));
+  await oracle(logCount);
 }
 
 async function symptomPresent(): Promise<boolean> {
@@ -296,14 +386,14 @@ async function symptomPresent(): Promise<boolean> {
   }
 }
 
-async function oracle(): Promise<void> {
+async function oracle(confirmedLogCount?: number): Promise<void> {
   const checks: Array<{ name: string; ok: boolean; detail: unknown }> = [];
   const kind = spec.oracle ?? "detail_ok";
 
   if (kind === "detail_ok" || kind === "migration_ok") {
     const detail = await detailLatency();
     checks.push({ name: "detail_200", ok: detail.status === 200, detail: detail });
-    if (kind === "migration_ok") checks.push({ name: "display_name_present", ok: schemaHasDisplayName(), detail: "catalog.products" });
+    if (kind === "migration_ok") checks.push({ name: "display_name_present", ok: schemaHasColumn("display_name"), detail: "catalog.products" });
     if (kind === "detail_ok") {
       const logs = await logEvidence(3);
       checks.push({ name: "no_42703_in_window_3m", ok: logs.total === 0, detail: logs.total });
@@ -322,9 +412,10 @@ async function oracle(): Promise<void> {
     } finally {
       closeQuietly(client);
     }
-    const logs = await logEvidence(15);
-    checks.push({ name: "log_42703_present", ok: logs.total > 0, detail: logs.total });
-    checks.push({ name: "display_name_absent", ok: !schemaHasDisplayName(), detail: "catalog.products" });
+    const missingColumn = spec.expectedMissingColumn ?? "display_name";
+    const logCount = confirmedLogCount ?? (await logEvidence(15, undefined, missingColumn)).total;
+    checks.push({ name: "log_42703_present", ok: logCount > 0, detail: logCount });
+    checks.push({ name: "schema_column_absent", ok: !schemaHasColumn(missingColumn), detail: "catalog.products." + missingColumn });
   } else if (kind === "checkout_500") {
     // quote/payment 不可达时，前端代理可能 15s 超时返回 504，两者都算依赖失败
     const checkout = await timedCheckout("United States", "USD");
@@ -341,8 +432,12 @@ async function oracle(): Promise<void> {
   } else if (kind === "intl_slow") {
     const us = await timedCheckout("United States", "USD");
     const intl = await timedCheckout("Japan", "JPY");
-    checks.push({ name: "us_fast", ok: us.status === 200 && us.ms < 1_500, detail: us });
-    checks.push({ name: "intl_slow", ok: intl.status === 200 && intl.ms > 4_000, detail: intl });
+    const injectedDelayMs = Number(/^([\d.]+)sec$/.exec(spec.flags?.intlShippingSlowdown ?? "")?.[1] ?? "0") * 1_000;
+    const minimumAddedMs = Math.max(4_000, injectedDelayMs * 0.6);
+    const addedMs = intl.ms - Math.max(us.ms, shippingControl?.internationalMs ?? 0);
+    checks.push({ name: "us_checkout_200", ok: us.status === 200, detail: us });
+    checks.push({ name: "intl_selective_slowdown", ok: intl.status === 200 && addedMs >= minimumAddedMs,
+      detail: { ...intl, before: shippingControl, addedMs, minimumAddedMs } });
   } else if (kind === "catalog_slow") {
     const samples: Array<{ status: number; ms: number }> = [];
     for (let i = 0; i < 4; i += 1) {
@@ -370,14 +465,15 @@ async function recover(): Promise<void> {
     run("docker", [...composeArgs(), "up", "-d", "--no-build", "checkout"], true);
   }
   if (spec.kind === "lock") {
-    run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "select pg_terminate_backend(pid) from pg_stat_activity where query like '%pg_sleep%' and pid <> pg_backend_pid();"], true);
+    run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc",
+      "select pg_terminate_backend(pid) from pg_stat_activity where application_name='piops-fixture-" + caseId + "' and pid <> pg_backend_pid();"], true);
   }
   run("docker", [...composeArgs(), "up", "-d", "--no-build", spec.service]);
   await waitFor(async () => (await httpStatus("/api/products/" + (spec.productId ?? "OLJCESPC7Z"))) === 200, 120_000, "恢复后详情 200");
   if (caseId === "D08" || caseId === "D04" || caseId === "D07") {
     run("docker", ["exec", "piops-demo-astronomy-db-1", "psql", "postgres://postgres:changeit@127.0.0.1/astronomy_db?sslmode=disable", "-tAc", "alter table catalog.products drop column if exists display_name;"], true);
   }
-  recordDeployment(spec.baselineSha, spec.baselineImage, null);
+  recordDeployment(spec.baselineSha, null);
   console.log(JSON.stringify({ recovered: true, service: spec.service }, null, 2));
 }
 

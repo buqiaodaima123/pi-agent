@@ -52,6 +52,7 @@ export async function runWorker(options: WorkerOptions): Promise<void> {
         leaseSeconds: budgets.queue.leaseSeconds,
         deadlineSeconds: budgets.run.deadlineSeconds,
         maxAttempts: budgets.queue.maxAttempts,
+        excludeBenchmark: true,
       });
       if (run === null) {
         await sleep(2_000, signal);

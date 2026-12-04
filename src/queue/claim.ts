@@ -6,6 +6,8 @@ export interface ClaimOptions {
   readonly leaseSeconds: number;
   readonly deadlineSeconds: number;
   readonly maxAttempts: number;
+  readonly runId?: string;
+  readonly excludeBenchmark?: boolean;
 }
 
 export interface ClaimedRun {
@@ -15,6 +17,7 @@ export interface ClaimedRun {
   readonly attemptNumber: number;
   readonly leaseToken: string;
   readonly deadlineAt: string;
+  readonly reason: string;
   readonly inputJson: unknown;
 }
 
@@ -51,12 +54,15 @@ export async function claimNextRun(pool: pg.Pool, options: ClaimOptions): Promis
       attempt_count: number;
       lease_token: string;
       deadline_at: string;
+      reason: string;
       input_json: unknown;
     }>(
       `WITH candidate AS (
          SELECT id FROM analysis_runs
-          WHERE (status = 'queued')
-             OR (status = 'running' AND (lease_until IS NULL OR lease_until < now()))
+          WHERE (status = 'queued' OR (status = 'running' AND (lease_until IS NULL OR lease_until < now())))
+            AND attempt_count < $3 AND (deadline_at IS NULL OR deadline_at > now())
+            AND ($4::uuid IS NULL OR id = $4)
+            AND (NOT $5::boolean OR input_json->>'source' IS DISTINCT FROM 'benchmark')
           ORDER BY created_at
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -70,8 +76,8 @@ export async function claimNextRun(pool: pg.Pool, options: ClaimOptions): Promis
               deadline_at = COALESCE(r.deadline_at, now() + ($2::text || ' seconds')::interval)
          FROM candidate c
         WHERE r.id = c.id AND r.attempt_count < $3
-       RETURNING r.id, r.incident_id, r.attempt_count, r.lease_token, r.deadline_at, r.input_json`,
-      [options.leaseSeconds, options.deadlineSeconds, options.maxAttempts],
+       RETURNING r.id, r.incident_id, r.attempt_count, r.lease_token, r.deadline_at, r.reason, r.input_json`,
+      [options.leaseSeconds, options.deadlineSeconds, options.maxAttempts, options.runId ?? null, options.excludeBenchmark ?? false],
     );
     const row = claimed.rows[0];
     if (row === undefined) return null;
@@ -92,6 +98,7 @@ export async function claimNextRun(pool: pg.Pool, options: ClaimOptions): Promis
       attemptNumber: row.attempt_count,
       leaseToken: row.lease_token,
       deadlineAt: row.deadline_at,
+      reason: row.reason,
       inputJson: row.input_json,
     };
   });

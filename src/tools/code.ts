@@ -6,6 +6,17 @@ import { saveEvidence } from "../evidence/store.js";
 import { assertInScope, replyEmpty, replyError, replyOk, toAgentResult } from "./contracts.js";
 import type { ToolScope } from "./metrics.js";
 
+interface CodeToolDeps {
+  pool: pg.Pool;
+  repo: CodeRepository;
+  scope: ToolScope;
+  allowedPaths?: Readonly<Record<string, readonly string[]>>;
+}
+
+function serviceRepository(deps: CodeToolDeps, service: string): CodeRepository {
+  return deps.allowedPaths === undefined ? deps.repo : { ...deps.repo, allowedPaths: deps.allowedPaths[service] ?? [] };
+}
+
 async function registeredShas(pool: pg.Pool, service: string, limit = 10): Promise<string[]> {
   const result = await pool.query<{ source_sha: string }>(
     "SELECT source_sha FROM deployments WHERE service = $1 AND environment = 'lab' ORDER BY effective_from DESC LIMIT $2",
@@ -39,7 +50,7 @@ export const diffCodeParameters = obj({
 });
 export type DiffCodeArgs = Static<typeof diffCodeParameters>;
 
-export function createSearchCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; scope: ToolScope }): AgentTool<typeof searchCodeParameters, unknown> {
+export function createSearchCodeTool(deps: CodeToolDeps): AgentTool<typeof searchCodeParameters, unknown> {
   return {
     name: "search_code",
     label: "检索源码",
@@ -50,9 +61,10 @@ export function createSearchCodeTool(deps: { pool: pg.Pool; repo: CodeRepository
         assertInScope(params.service, deps.scope.allowedServices);
         const shas = await registeredShas(deps.pool, params.service);
         if (!shas.includes(params.revision)) return toAgentResult(replyError("SOURCE_REVISION_UNKNOWN", "revision 未登记为 " + params.service + " 的部署版本；已知：" + shas.map((s) => s.slice(0, 8)).join(",")));
-        const hits = searchCode(deps.repo, params.revision, params.query, params.pathPrefix);
+        const hits = searchCode(serviceRepository(deps, params.service), params.revision, params.query, params.pathPrefix);
         if (hits.length === 0) return toAgentResult(replyEmpty({ revision: params.revision, query: params.query }));
         const evidence = await saveEvidence(deps.pool, {
+          maxRunBytes: deps.scope.maxEvidenceBytes,
           runId: deps.scope.runId, attemptId: deps.scope.attemptId, toolCallId, tool: "search_code",
           kind: "code", service: params.service, environment: deps.scope.environment,
           observedAt: new Date().toISOString(), temporalScope: "incident_window",
@@ -71,7 +83,7 @@ export function createSearchCodeTool(deps: { pool: pg.Pool; repo: CodeRepository
   };
 }
 
-export function createReadCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; scope: ToolScope }): AgentTool<typeof readCodeParameters, unknown> {
+export function createReadCodeTool(deps: CodeToolDeps): AgentTool<typeof readCodeParameters, unknown> {
   return {
     name: "read_code",
     label: "读取源码",
@@ -82,8 +94,9 @@ export function createReadCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; 
         assertInScope(params.service, deps.scope.allowedServices);
         const shas = await registeredShas(deps.pool, params.service);
         if (!shas.includes(params.revision)) return toAgentResult(replyError("SOURCE_REVISION_UNKNOWN", "revision 未登记"));
-        const result = readCode(deps.repo, params.revision, params.path, params.startLine ?? 1, params.endLine ?? (params.startLine ?? 1) + 159);
+        const result = readCode(serviceRepository(deps, params.service), params.revision, params.path, params.startLine ?? 1, params.endLine ?? (params.startLine ?? 1) + 159);
         const evidence = await saveEvidence(deps.pool, {
+          maxRunBytes: deps.scope.maxEvidenceBytes,
           runId: deps.scope.runId, attemptId: deps.scope.attemptId, toolCallId, tool: "read_code",
           kind: "code", service: params.service, environment: deps.scope.environment,
           observedAt: new Date().toISOString(), temporalScope: "incident_window",
@@ -102,7 +115,7 @@ export function createReadCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; 
   };
 }
 
-export function createDiffCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; scope: ToolScope }): AgentTool<typeof diffCodeParameters, unknown> {
+export function createDiffCodeTool(deps: CodeToolDeps): AgentTool<typeof diffCodeParameters, unknown> {
   return {
     name: "diff_code",
     label: "比较版本差异",
@@ -115,8 +128,9 @@ export function createDiffCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; 
         if (!shas.includes(params.fromRevision) || !shas.includes(params.toRevision)) {
           return toAgentResult(replyError("SOURCE_REVISION_UNKNOWN", "diff 的两个 revision 都必须已登记"));
         }
-        const diff = diffCode(deps.repo, params.fromRevision, params.toRevision, params.path);
+        const diff = diffCode(serviceRepository(deps, params.service), params.fromRevision, params.toRevision, params.path);
         const evidence = await saveEvidence(deps.pool, {
+          maxRunBytes: deps.scope.maxEvidenceBytes,
           runId: deps.scope.runId, attemptId: deps.scope.attemptId, toolCallId, tool: "diff_code",
           kind: "code", service: params.service, environment: deps.scope.environment,
           observedAt: new Date().toISOString(), temporalScope: "incident_window",
@@ -127,7 +141,9 @@ export function createDiffCodeTool(deps: { pool: pg.Pool; repo: CodeRepository; 
         });
         return toAgentResult(replyOk({ diff: diff.text }, [evidence.id], diff.truncated));
       } catch (error) {
-        return toAgentResult(replyError("BACKEND_UNAVAILABLE", (error as Error).message, true));
+        const message = (error as Error).message;
+        if (message.startsWith("OUT_OF_SCOPE")) return toAgentResult(replyError("OUT_OF_SCOPE", message));
+        return toAgentResult(replyError("BACKEND_UNAVAILABLE", message, true));
       }
     },
   };

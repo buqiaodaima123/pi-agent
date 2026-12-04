@@ -43,7 +43,7 @@ export async function searchLogs(
     { term: { [f.serviceName]: query.service } },
     { range: { [f.timestamp]: { gte: query.start, lte: query.end } } },
   ];
-  if (query.severity !== undefined) filter.push({ term: { [f.severity ?? "severity.text"]: query.severity } });
+  if (query.severity !== undefined) filter.push({ term: { [f.severity ?? "severity.text"]: { value: query.severity, case_insensitive: true } } });
   if (query.traceId !== undefined) filter.push({ term: { [f.traceId ?? "traceId"]: query.traceId } });
   if (query.text !== undefined) {
     filter.push({
@@ -58,17 +58,23 @@ export async function searchLogs(
     _source: [f.timestamp, f.body, f.severity, f.traceId, f.spanId, "attributes"],
     ...(query.cursor === undefined ? {} : { search_after: [query.cursor] }),
   };
-  const index = mapping.sources.opensearch.indexPattern.replace("*", "*");
+  const index = mapping.sources.opensearch.indexPattern;
   const response = await fetch(baseUrl + "/" + index + "/_search", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
+  if (response.status === 404) throw new Error("DATA_NOT_READY: 查询的日志索引不存在");
   if (!response.ok) throw new Error("opensearch HTTP " + response.status);
   const json = (await response.json()) as {
+    timed_out?: boolean;
+    _shards?: { total?: number; failed?: number };
     hits?: { total?: { value: number }; hits?: Array<{ _source: Record<string, unknown>; sort?: unknown[] }> };
   };
+  if (json.timed_out) throw new Error("opensearch query timed out");
+  if (json._shards?.total === 0) throw new Error("DATA_NOT_READY: 没有日志分片可供查询");
+  if ((json._shards?.failed ?? 0) > 0) throw new Error("opensearch shard query failed");
   const hits = (json.hits?.hits ?? []).map((hit) => {
     const s = hit._source;
     return {

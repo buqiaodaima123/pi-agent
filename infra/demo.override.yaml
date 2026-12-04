@@ -2,6 +2,16 @@
 # 路径相对于 --project-directory（vendor/opentelemetry-demo）
 name: piops-demo
 services:
+  checkout:
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    environment:
+      GOMEMLIMIT: 96MiB
+  otel-collector:
+    volumes:
+      - ../../infra/otelcol-piops-extras.yaml:/etc/otelcol-config-extras.yml:ro
   product-catalog:
     ports: ["127.0.0.1:${PRODUCT_CATALOG_PORT}:${PRODUCT_CATALOG_PORT}"]
     deploy:

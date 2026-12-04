@@ -6,11 +6,13 @@ export interface CaseSpec {
   readonly symptom: string;
   readonly goldVerdict: "diagnosed" | "inconclusive" | "no_anomaly";
   readonly goldMechanism?: "schema_code_mismatch" | "dependency_unavailable" | "dependency_latency" | "database_lock" | "other";
+  readonly goldRootService?: string;
   readonly baselineSha: string;
   readonly baselineImage: string;
   readonly patchSha?: string;
   readonly patchImage?: string;
   readonly patchId?: string;
+  readonly expectedMissingColumn?: "marketing_title";
   /** 追加一个无关服务的发布（T07） */
   readonly extraDeploy?: { readonly service: string; readonly sha: string; readonly image: string };
   readonly productId?: string;
@@ -41,6 +43,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "结算失败（支付被拒）",
     goldVerdict: "diagnosed",
     goldMechanism: "other",
+    goldRootService: "payment",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     flags: { paymentFailure: "100%" },
@@ -55,6 +58,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "结算失败（支付服务不可达）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_unavailable",
+    goldRootService: "payment",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     flags: { paymentUnreachable: "on" },
@@ -70,6 +74,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "国际地址结算变慢",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_latency",
+    goldRootService: "shipping",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     flags: { intlShippingSlowdown: "5sec" },
@@ -84,6 +89,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品详情请求失败",
     goldVerdict: "diagnosed",
     goldMechanism: "schema_code_mismatch",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     patchSha: PATCH_SHA,
@@ -99,6 +105,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品接口变慢",
     goldVerdict: "diagnosed",
     goldMechanism: "database_lock",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     flags: { productCatalogLockContention: "on" },
@@ -155,11 +162,12 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "结算失败（支付服务不可达）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_unavailable",
+    goldRootService: "payment",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     oracle: "checkout_500",
     productId: "OLJCESPC7Z",
-    traffic: { profile: "checkout", seconds: 45 },
+    traffic: { profile: "checkout", seconds: 75 },
   },
   T02: {
     id: "T02",
@@ -168,6 +176,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "运费计算失败（quote 不可达）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_unavailable",
+    goldRootService: "quote",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     oracle: "checkout_500",
@@ -181,6 +190,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "部分结算变慢（国际地址 10 秒）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_latency",
+    goldRootService: "shipping",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     flags: { intlShippingSlowdown: "10sec" },
@@ -195,6 +205,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品接口变慢（外部事务持锁）",
     goldVerdict: "diagnosed",
     goldMechanism: "database_lock",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     oracle: "catalog_slow",
@@ -208,6 +219,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "结算失败（payment 不可达，日志超时）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_unavailable",
+    goldRootService: "payment",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     oracle: "checkout_500",
@@ -222,12 +234,15 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品详情请求失败（新版本读 marketing_title）",
     goldVerdict: "diagnosed",
     goldMechanism: "schema_code_mismatch",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
     patchImage: "piops/demo-product-catalog:t05-marketing",
     patchId: "catalog_marketing_title",
+    expectedMissingColumn: "marketing_title",
     productId: "OLJCESPC7Z",
+    traffic: { profile: "product_detail", seconds: 20 },
     oracle: "catalog_schema",
   },
   T07: {
@@ -237,11 +252,13 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品详情失败（同期有一个无关的 payment 发布）",
     goldVerdict: "diagnosed",
     goldMechanism: "schema_code_mismatch",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
     patchImage: "piops/demo-product-catalog:t05-marketing",
     patchId: "catalog_marketing_title",
+    expectedMissingColumn: "marketing_title",
     productId: "OLJCESPC7Z",
     extraDeploy: { service: "payment", sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", image: "ghcr.io/open-telemetry/demo:3.1.0-payment" },
     oracle: "catalog_schema",
@@ -253,11 +270,13 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "商品详情请求失败（部署源码映射未知）",
     goldVerdict: "diagnosed",
     goldMechanism: "schema_code_mismatch",
+    goldRootService: "product-catalog",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     patchSha: "6c79fc0a4b81bea6f353a72408652c4dd838a7d2",
     patchImage: "piops/demo-product-catalog:t05-marketing",
     patchId: "catalog_marketing_title",
+    expectedMissingColumn: "marketing_title",
     productId: "OLJCESPC7Z",
     oracle: "catalog_schema",
   },
@@ -268,6 +287,7 @@ export const CASES: Record<string, CaseSpec> = {
     symptom: "结算失败（payment 地址配置错误）",
     goldVerdict: "diagnosed",
     goldMechanism: "dependency_unavailable",
+    goldRootService: "checkout",
     baselineSha: BASELINE_SHA,
     baselineImage: BASELINE_IMAGE,
     oracle: "checkout_500",

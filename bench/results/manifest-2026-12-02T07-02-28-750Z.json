@@ -1,0 +1,64 @@
+{
+  "startedAt": "2026-12-02T07:02:28.756Z",
+  "gitRev": "9582309",
+  "sourceFingerprint": "21fef2ceff64c19803595518b2563db02c39300ed54d913d69178b9088f312a6",
+  "demoCommit": "dedc0178918e260823323b8d95005a8cb924b007",
+  "model": "deepseek-flash",
+  "provider": "deepseek",
+  "promptVersion": "piops-prompt-v3",
+  "budgets": {
+    "version": 1,
+    "run": {
+      "deadlineSeconds": 180,
+      "maxModelRequests": 8,
+      "maxToolCalls": 16,
+      "reservedModelRequestsForResult": 2,
+      "maxEvidenceBytesPerRun": 10485760
+    },
+    "model": {
+      "requestTimeoutSeconds": 60,
+      "maxOutputTokens": 2048,
+      "maxInputTokensPerRun": 60000,
+      "maxOutputTokensPerRun": 10000,
+      "maxVisibleContextTokens": 24000
+    },
+    "tools": {
+      "defaultTimeoutSeconds": 8,
+      "codeTimeoutSeconds": 3,
+      "databaseTimeoutSeconds": 3,
+      "maxVisibleResultChars": 8000,
+      "retryableAttempts": 2
+    },
+    "queue": {
+      "workerConcurrency": 2,
+      "leaseSeconds": 30,
+      "heartbeatSeconds": 5,
+      "reaperIntervalSeconds": 10,
+      "maxAttempts": 2,
+      "backlogLimit": 1000
+    },
+    "notifications": {
+      "maxAttempts": 6,
+      "backoffSeconds": [
+        1,
+        5,
+        15,
+        60,
+        180
+      ],
+      "jitterRatio": 0.2
+    }
+  },
+  "schedule": "parallel_arms_same_window",
+  "telemetryFlushWaitMs": 6000,
+  "cases": [
+    "T05"
+  ],
+  "methods": [
+    "direct",
+    "sop",
+    "agent-plain",
+    "agent"
+  ],
+  "repeats": 1
+}

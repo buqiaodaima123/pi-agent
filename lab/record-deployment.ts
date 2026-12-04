@@ -1,5 +1,6 @@
 import pg from "pg";
 import { readFileSync } from "node:fs";
+import { loadServices } from "../src/config.js";
 
 /**
  * 部署登记（规格 §4.4）：由实验控制器在部署后写入，Agent 只能读。
@@ -23,6 +24,8 @@ const config =
     : configRaw.startsWith("@")
       ? (JSON.parse(readFileSync(configRaw.slice(1), "utf8")) as Record<string, unknown>)
       : (JSON.parse(configRaw) as Record<string, unknown>);
+const allowed = new Set(loadServices(process.cwd()).services.find((entry) => entry.id === service)?.allowedConfigKeys ?? []);
+const runtimeConfig = Object.fromEntries(Object.entries(config).filter(([key]) => allowed.has(key)));
 
 const pool = new pg.Pool({ connectionString: process.env["DATABASE_URL"], connectionTimeoutMillis: 5_000 });
 
@@ -57,7 +60,7 @@ try {
        (environment, service, deployed_at, effective_from, repository, source_sha, dirty, build_context_hash, image_id, configuration_json, previous_id)
      VALUES ('lab', $1, now(), now(), 'otel-demo', $2, $3, $4, $5, $6, $7)
      RETURNING id`,
-    [service, sha, dirty, config["buildContextHash"] ?? "unknown", image, JSON.stringify(config), previousId],
+    [service, sha, dirty, config["buildContextHash"] ?? "unknown", image, JSON.stringify(runtimeConfig), previousId],
   );
   await client.query("COMMIT");
   console.log(JSON.stringify({ ok: true, id: inserted.rows[0]?.id, service, sha, image, previousId }));
